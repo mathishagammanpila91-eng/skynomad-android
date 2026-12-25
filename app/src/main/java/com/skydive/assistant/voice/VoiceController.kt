@@ -11,12 +11,21 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
 import com.skydive.assistant.data.AgentStatus
 import com.skydive.assistant.data.SessionManager
 import com.skydive.assistant.data.SettingsRepository
 import java.util.Locale
+import java.util.UUID
 
+/**
+ * Full-duplex-style continuous conversation controller:
+ * - Tap the waveform/speak button once to enter Live Conversation Mode.
+ * - Quietly re-arms listening on silence/no-match instead of failing or stopping.
+ * - Pauses microphone while TTS is speaking, then automatically resumes listening on utterance completion.
+ * - Tap again (or Stop) to exit conversation mode.
+ */
 class VoiceController(
     private val context: Context,
     private val settingsRepository: SettingsRepository,
@@ -26,8 +35,12 @@ class VoiceController(
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var isSpeaking = false
+
     private var onFinalCallback: ((String) -> Unit)? = null
-    private var busyRetryDone = false
+    private var conversationActive = false
+    private var busyRetryCount = 0
+    private var rearmRunnable: Runnable? = null
 
     init {
         mainHandler.post {
@@ -35,6 +48,22 @@ class VoiceController(
                 tts = TextToSpeech(context) { status ->
                     if (status == TextToSpeech.SUCCESS) {
                         tts?.language = Locale.getDefault()
+                        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {
+                                isSpeaking = true
+                            }
+
+                            override fun onDone(utteranceId: String?) {
+                                isSpeaking = false
+                                mainHandler.post { resumeConversationIfActive() }
+                            }
+
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                isSpeaking = false
+                                mainHandler.post { resumeConversationIfActive() }
+                            }
+                        })
                         ttsReady = true
                     }
                 }
@@ -42,27 +71,75 @@ class VoiceController(
         }
     }
 
+    fun isConversationActive(): Boolean = conversationActive
+
     fun toggleListening(onFinalResult: (String) -> Unit) {
-        if (sessionManager.state.value.isListening) {
-            stopListening()
+        if (conversationActive || sessionManager.state.value.isListening) {
+            stopConversation()
         } else {
-            busyRetryDone = false
-            startListening(onFinalResult)
+            startConversation(onFinalResult)
         }
     }
 
-    fun startListening(onFinalResult: (String) -> Unit) {
+    fun startConversation(onFinalResult: (String) -> Unit) {
         onFinalCallback = onFinalResult
+        conversationActive = true
+        busyRetryCount = 0
+        sessionManager.updateState { it.copy(isConversationActive = true) }
+        startListeningInternal()
+    }
+
+    fun stopConversation() {
+        conversationActive = false
+        rearmRunnable?.let { mainHandler.removeCallbacks(it) }
+        rearmRunnable = null
         mainHandler.post {
+            runCatching { tts?.stop() }
+            isSpeaking = false
+            stopInternal(resetStatus = true)
+            sessionManager.updateState {
+                it.copy(isConversationActive = false, isListening = false, voiceAmplitude = 0f, partialTranscript = "")
+            }
+        }
+    }
+
+    fun resumeConversationIfActive() {
+        if (!conversationActive) return
+        if (isSpeaking) return
+        val st = sessionManager.state.value.status
+        if (st == AgentStatus.ACTING || st == AgentStatus.THINKING || st == AgentStatus.CONFIRMING || st == AgentStatus.PAUSED_BY_USER) {
+            return
+        }
+        if (sessionManager.state.value.isListening) return
+        scheduleRearm(260L)
+    }
+
+    private fun scheduleRearm(delayMs: Long) {
+        rearmRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            if (conversationActive && !isSpeaking) {
+                startListeningInternal()
+            }
+        }
+        rearmRunnable = r
+        mainHandler.postDelayed(r, delayMs)
+    }
+
+    private fun startListeningInternal() {
+        mainHandler.post {
+            if (!conversationActive) return@post
+
             val hasMic = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
             if (!hasMic) {
-                val msg = "Microphone permission needed. Open Skyfall and enable Microphone."
+                conversationActive = false
+                val msg = "Microphone permission needed. Open Skynomad and enable Microphone."
                 sessionManager.log("agent", msg)
                 sessionManager.updateState {
                     it.copy(
+                        isConversationActive = false,
                         isListening = false,
                         status = AgentStatus.ERROR,
                         statusDetail = "Mic permission required",
@@ -73,10 +150,12 @@ class VoiceController(
             }
 
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-                val msg = "Speech recognition service unavailable on this phone. Tap the keyboard icon to type."
+                conversationActive = false
+                val msg = "Voice recognition unavailable on this device. Tap the keyboard icon to type."
                 sessionManager.log("agent", msg)
                 sessionManager.updateState {
                     it.copy(
+                        isConversationActive = false,
                         isListening = false,
                         status = AgentStatus.ERROR,
                         statusDetail = "STT unavailable",
@@ -91,10 +170,12 @@ class VoiceController(
             val sr = try {
                 SpeechRecognizer.createSpeechRecognizer(context)
             } catch (e: Throwable) {
-                val msg = "Could not start voice engine: ${e.message ?: "unknown error"}. Use keyboard typing."
+                conversationActive = false
+                val msg = "Could not start voice engine: ${e.message ?: "error"}. Use keyboard typing."
                 sessionManager.log("agent", msg)
                 sessionManager.updateState {
                     it.copy(
+                        isConversationActive = false,
                         isListening = false,
                         status = AgentStatus.ERROR,
                         latestReply = msg
@@ -105,14 +186,13 @@ class VoiceController(
 
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
-                    busyRetryDone = false
+                    busyRetryCount = 0
                     sessionManager.updateState {
                         it.copy(
                             isListening = true,
                             status = AgentStatus.LISTENING,
-                            statusDetail = "Listening… speak now",
-                            partialTranscript = "",
-                            latestReply = ""
+                            statusDetail = "Listening… speak naturally",
+                            partialTranscript = ""
                         )
                     }
                 }
@@ -132,45 +212,71 @@ class VoiceController(
 
                 override fun onEndOfSpeech() {
                     sessionManager.updateState {
-                        it.copy(voiceAmplitude = 0.12f, statusDetail = "Finishing transcript…")
+                        it.copy(voiceAmplitude = 0.14f, statusDetail = "Processing speech…")
                     }
                 }
 
                 override fun onError(error: Int) {
-                    if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && !busyRetryDone) {
-                        busyRetryDone = true
-                        stopInternal(resetStatus = false)
-                        mainHandler.postDelayed({ startListening(onFinalResult) }, 280L)
+                    val partial = sessionManager.state.value.partialTranscript.trim()
+                    stopInternal(resetStatus = false)
+
+                    // If we already got a partial phrase before timeout/no-match, execute it!
+                    if (partial.isNotEmpty() && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                        sessionManager.updateState {
+                            it.copy(isListening = false, voiceAmplitude = 0f, partialTranscript = "")
+                        }
+                        onFinalCallback?.invoke(partial)
                         return
                     }
 
+                    // In continuous conversation mode, quietly re-arm on silence/no-match/busy
+                    if (conversationActive && settingsRepository.settings.value.continuousListening) {
+                        when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH,
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                                sessionManager.updateState {
+                                    it.copy(
+                                        isListening = false,
+                                        voiceAmplitude = 0f,
+                                        partialTranscript = "",
+                                        status = AgentStatus.LISTENING,
+                                        statusDetail = "Listening…"
+                                    )
+                                }
+                                scheduleRearm(220L)
+                                return
+                            }
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+                            SpeechRecognizer.ERROR_CLIENT -> {
+                                if (busyRetryCount < 5) {
+                                    busyRetryCount += 1
+                                    scheduleRearm(360L)
+                                    return
+                                }
+                            }
+                        }
+                    }
+
                     val message = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH -> "Didn't catch that. Tap the waveform and try again."
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard. Tap the waveform to speak."
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission denied. Enable it in Settings."
                         SpeechRecognizer.ERROR_NETWORK,
                         SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Voice needs a network connection (or offline speech pack)."
-                        SpeechRecognizer.ERROR_AUDIO -> "Audio recording issue. Check if another app is using the mic."
-                        SpeechRecognizer.ERROR_CLIENT -> "Voice client reset. Tap the waveform to try again."
-                        SpeechRecognizer.ERROR_SERVER -> "Speech server error. Try again or type your request."
+                        SpeechRecognizer.ERROR_AUDIO -> "Microphone busy with another app."
                         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "Speech language pack unavailable. Check Google Voice settings."
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Voice engine is busy. Wait a second and tap again."
-                        else -> "Voice error ($error). Tap the keyboard icon to type."
+                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "Speech language pack unavailable."
+                        else -> "Voice paused. Tap waveform to resume or type."
                     }
 
-                    val isMild = error == SpeechRecognizer.ERROR_NO_MATCH ||
-                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-
-                    stopInternal(resetStatus = false)
+                    conversationActive = false
                     sessionManager.log("agent", message)
                     sessionManager.updateState {
                         it.copy(
+                            isConversationActive = false,
                             isListening = false,
                             voiceAmplitude = 0f,
                             partialTranscript = "",
-                            status = if (isMild) AgentStatus.IDLE else AgentStatus.ERROR,
-                            statusDetail = if (isMild) "Tap waveform to speak" else "Voice issue",
+                            status = AgentStatus.IDLE,
+                            statusDetail = "Tap waveform to speak",
                             latestReply = message
                         )
                     }
@@ -188,13 +294,8 @@ class VoiceController(
                     }
                     if (finalCommand.isNotEmpty()) {
                         onFinalCallback?.invoke(finalCommand)
-                    } else {
-                        sessionManager.updateState {
-                            it.copy(
-                                status = AgentStatus.IDLE,
-                                latestReply = "Didn't catch that. Tap the waveform or type."
-                            )
-                        }
+                    } else if (conversationActive) {
+                        scheduleRearm(240L)
                     }
                 }
 
@@ -215,25 +316,22 @@ class VoiceController(
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
             }
 
             recognizer = sr
             runCatching {
                 sr.startListening(intent)
             }.onFailure { e ->
+                conversationActive = false
                 val msg = "Failed to open microphone: ${e.message ?: "error"}"
                 sessionManager.log("agent", msg)
                 sessionManager.updateState {
-                    it.copy(isListening = false, status = AgentStatus.ERROR, latestReply = msg)
+                    it.copy(isConversationActive = false, isListening = false, status = AgentStatus.ERROR, latestReply = msg)
                 }
             }
         }
-    }
-
-    fun stopListening() {
-        mainHandler.post { stopInternal(resetStatus = true) }
     }
 
     private fun stopInternal(resetStatus: Boolean) {
@@ -257,10 +355,20 @@ class VoiceController(
     }
 
     fun speak(message: String) {
-        if (!ttsReady || !settingsRepository.settings.value.speakReplies) return
+        if (!ttsReady || !settingsRepository.settings.value.speakReplies || message.isBlank()) {
+            mainHandler.post { resumeConversationIfActive() }
+            return
+        }
         mainHandler.post {
-            runCatching {
-                tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "skyfall_utterance")
+            // Mute recognizer while Skynomad is speaking so it doesn't hear itself
+            stopInternal(resetStatus = false)
+            isSpeaking = true
+            val ok = runCatching {
+                tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "skynomad_${UUID.randomUUID()}")
+            }.getOrNull()
+            if (ok != TextToSpeech.SUCCESS) {
+                isSpeaking = false
+                resumeConversationIfActive()
             }
         }
     }

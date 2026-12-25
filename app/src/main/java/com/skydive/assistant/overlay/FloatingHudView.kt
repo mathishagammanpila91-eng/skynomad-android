@@ -424,7 +424,8 @@ class FloatingHudView(
         modeChip.text = settings.executionMode.shortLabel
         clearBtn.visibility = if (state.annotationCount > 0) View.VISIBLE else View.GONE
 
-        val isBusy = state.status == AgentStatus.THINKING ||
+        val isBusy = state.isConversationActive ||
+            state.status == AgentStatus.THINKING ||
             state.status == AgentStatus.ACTING ||
             state.status == AgentStatus.GUIDING ||
             state.status == AgentStatus.LISTENING ||

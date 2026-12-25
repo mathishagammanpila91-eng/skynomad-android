@@ -25,9 +25,59 @@ class FastLocalRouter(private val context: Context) {
         screenH: Int,
         mode: ExecutionMode
     ): AgentStepPlan? {
-        val raw = prompt.trim()
+        val raw = stripPolitePrefixes(prompt.trim())
         if (raw.isEmpty()) return null
         val p = raw.lowercase()
+
+        // Conversational replies & screen reading
+        when {
+            p == "hi" || p == "hello" || p == "hey" || p.startsWith("hey skynomad") || p.startsWith("hi skynomad") -> {
+                return AgentStepPlan(
+                    thought = "Greeting user",
+                    reply = "Hey! I'm listening. Tell me which app to open, what to search, or ask what's on your screen.",
+                    actions = listOf(AgentAction.Done("Greeted user")),
+                    finished = true
+                )
+            }
+            p.contains("how are you") -> {
+                return AgentStepPlan(
+                    thought = "Conversational reply",
+                    reply = "Doing great and ready to help! Where should we go?",
+                    actions = listOf(AgentAction.Done("Replied")),
+                    finished = true
+                )
+            }
+            p.contains("thank") -> {
+                return AgentStepPlan(
+                    thought = "Acknowledging thanks",
+                    reply = "You're welcome! Anything else?",
+                    actions = listOf(AgentAction.Done("Acknowledged")),
+                    finished = true
+                )
+            }
+            p.contains("what can you do") || p == "help" -> {
+                return AgentStepPlan(
+                    thought = "Explaining capabilities",
+                    reply = "I can open apps with my cursor, search in WhatsApp, YouTube, or Chrome, scroll, type, and guide you on screen.",
+                    actions = listOf(AgentAction.Done("Explained capabilities")),
+                    finished = true
+                )
+            }
+            p.contains("what's on my screen") || p.contains("whats on my screen") || p.contains("read the screen") || p.contains("what is on screen") -> {
+                val labels = nodes.map { it.label.trim() }.filter { it.length in 2..40 }.distinct().take(8)
+                val summary = if (labels.isEmpty()) {
+                    "I don't see readable text here yet. Make sure Accessibility Screen Control is enabled."
+                } else {
+                    "I see: ${labels.joinToString(", ")}."
+                }
+                return AgentStepPlan(
+                    thought = "Reading visible screen elements",
+                    reply = summary,
+                    actions = listOf(AgentAction.Done("Read screen")),
+                    finished = true
+                )
+            }
+        }
 
         // Split compound instructions like "go to WhatsApp and search for Mom"
         val clauses = splitCompoundClauses(raw)
@@ -53,6 +103,26 @@ class FastLocalRouter(private val context: Context) {
         }
 
         return routeSingleClause(raw, nodes, screenW, screenH, mode, allowFuzzyNodeFallback = true)
+    }
+
+    private fun stripPolitePrefixes(input: String): String {
+        var out = input
+        val prefixes = listOf(
+            Regex("""^(?:hey|hi|ok|okay)\s+skynomad[,:\s]+""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|i\s+want\s+you\s+to\s+|just\s+)""", RegexOption.IGNORE_CASE)
+        )
+        var changed = true
+        while (changed) {
+            changed = false
+            for (rx in prefixes) {
+                val next = out.replaceFirst(rx, "").trim()
+                if (next != out) {
+                    out = next
+                    changed = true
+                }
+            }
+        }
+        return out
     }
 
     private fun splitCompoundClauses(raw: String): List<String> {

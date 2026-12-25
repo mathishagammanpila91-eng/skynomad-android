@@ -23,9 +23,9 @@ class SettingsRepository(context: Context) {
             actionSpeed = runCatching { ActionSpeed.valueOf(speedName!!) }.getOrDefault(ActionSpeed.BALANCED),
             executionMode = runCatching { ExecutionMode.valueOf(modeName!!) }.getOrDefault(ExecutionMode.DO_IT),
             confirmSensitive = prefs.getBoolean("confirm_sensitive", true),
-            speakReplies = prefs.getBoolean("speak_replies", false),
+            speakReplies = prefs.getBoolean("speak_replies", true),
             useVisionWhenAvailable = prefs.getBoolean("use_vision", true),
-            continuousListening = prefs.getBoolean("continuous_listening", false),
+            continuousListening = prefs.getBoolean("continuous_listening", true),
             customInstructions = prefs.getString(
                 "custom_instructions",
                 "Ask before sending messages or deleting files. Keep replies short and clear."

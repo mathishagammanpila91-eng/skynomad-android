@@ -58,6 +58,16 @@ class SkydiveAgentEngine(
         val clean = prompt.trim()
         if (clean.isEmpty()) return
 
+        if (clean.equals("stop listening", ignoreCase = true) ||
+            clean.equals("end conversation", ignoreCase = true) ||
+            clean.equals("goodbye", ignoreCase = true) ||
+            clean.equals("bye skynomad", ignoreCase = true)
+        ) {
+            voiceController.stopConversation()
+            finishIdle("Paused voice.")
+            return
+        }
+
         activeJob?.cancel()
         safetyGate?.complete(false)
         safetyGate = null
@@ -129,6 +139,7 @@ class SkydiveAgentEngine(
         safetyGate = null
         pausedTaskGoal = null
         if (userInitiated) {
+            voiceController.stopConversation()
             sessionManager.log("agent", "Stopped.")
         }
         finishIdle("Ready")
@@ -206,10 +217,12 @@ class SkydiveAgentEngine(
                         latestReply = hint
                     )
                 }
+                voiceController.speak(hint)
                 delay(3200L)
                 if (sessionManager.state.value.latestReply == hint) {
                     sessionManager.updateState { it.copy(latestReply = "") }
                 }
+                voiceController.resumeConversationIfActive()
                 return
             }
 
@@ -705,11 +718,12 @@ class SkydiveAgentEngine(
         sessionManager.updateState {
             it.copy(
                 status = AgentStatus.IDLE,
-                statusDetail = "Tap waveform or type to steer",
+                statusDetail = if (voiceController.isConversationActive()) "Listening…" else "Tap waveform or type",
                 latestReply = if (keepReply) summary else "",
                 pendingSafetyPrompt = null
             )
         }
         overlayController.setCursorBadge("")
+        voiceController.resumeConversationIfActive()
     }
 }
