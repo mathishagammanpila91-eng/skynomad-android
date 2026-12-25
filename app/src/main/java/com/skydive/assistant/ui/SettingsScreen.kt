@@ -63,12 +63,12 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            SectionTitle("Skydive Settings", "Mirrors Settings → Integrations → Skydive")
+            SectionTitle("Skynomad Settings", "Customize speed, cursor, colors & optional AI model")
         }
 
         // Action / Mouse Speed
         item {
-            SettingsCard("Mouse & Action Speed", "Controls how fast Skydive moves its cursor, clicks, and types.") {
+            SettingsCard("Mouse & Action Speed", "Controls how fast Skynomad moves its cursor, clicks, and types.") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ActionSpeed.entries.forEach { speed ->
                         val selected = settings.actionSpeed == speed
@@ -132,7 +132,7 @@ fun SettingsScreen(
 
         // Accessibility Overlay Colors
         item {
-            SettingsCard("Overlay & Accessibility Colors", "Customize Skydive's on-screen replies and pointer accent.") {
+            SettingsCard("Overlay & Accessibility Colors", "Customize Skynomad's on-screen replies and pointer accent.") {
                 // Live preview bubble
                 Box(
                     modifier = Modifier
@@ -144,7 +144,7 @@ fun SettingsScreen(
                 ) {
                     Column {
                         Text(
-                            "Skydive · Guiding",
+                            "Skynomad · Guiding",
                             color = Color(settings.cursorColor),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold

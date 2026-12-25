@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Skydive</string>
-    <string name="tile_label">Skydive</string>
-    <string name="accessibility_service_label">Skydive Screen Control</string>
-    <string name="accessibility_service_description">Allows Skydive to see interactive elements on your screen, draw its live pointer and teaching annotations, and tap, scroll, or type for you when you ask by voice or text. Screen images and audio are never saved on disk.</string>
-    <string name="notification_channel_name">Skydive Active Session</string>
-    <string name="notification_channel_desc">Shows when the Skydive overlay and AI cursor are active</string>
-    <string name="notification_title">Skydive is active</string>
+    <string name="app_name">Skynomad</string>
+    <string name="tile_label">Skynomad</string>
+    <string name="accessibility_service_label">Skynomad Screen Control</string>
+    <string name="accessibility_service_description">Allows Skynomad to see interactive elements on your screen, draw its live pointer and teaching annotations, and tap, scroll, or type for you when you ask by voice or text. Screen images and audio are never saved on disk.</string>
+    <string name="notification_channel_name">Skynomad Active Session</string>
+    <string name="notification_channel_desc">Shows when the Skynomad overlay and AI cursor are active</string>
+    <string name="notification_title">Skynomad is active</string>
     <string name="notification_text">Tap to open controls, or Stop to exit overlay</string>
     <string name="action_stop">Stop</string>
     <string name="action_clear">Clear</string>

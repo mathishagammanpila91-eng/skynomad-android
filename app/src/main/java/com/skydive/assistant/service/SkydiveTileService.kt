@@ -30,7 +30,7 @@ class SkydiveTileService : TileService() {
         val active = SkydiveApp.instance.sessionManager.state.value.isOverlayActive
         qsTile?.apply {
             state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-            label = "Skydive"
+            label = "Skynomad"
             subtitle = if (active) "Cursor on" else "Tap to launch"
             updateTile()
         }

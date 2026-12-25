@@ -61,6 +61,10 @@ class SkydiveApp : Application() {
             },
             onMinimizeToggle = {
                 sessionManager.updateState { it.copy(isMinimized = !it.isMinimized) }
+            },
+            onCloseOverlay = {
+                agentEngine.stopCurrentTask(userInitiated = true)
+                com.skydive.assistant.service.SkydiveOverlayService.stop(this)
             }
         )
     }

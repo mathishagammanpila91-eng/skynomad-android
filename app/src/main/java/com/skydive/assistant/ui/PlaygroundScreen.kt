@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
@@ -104,7 +105,7 @@ fun PlaygroundScreen(
     ) {
         item {
             SectionTitle(
-                "Skydive Practice Arena",
+                "Skynomad Practice Arena",
                 "Try Guide annotations, AI cursor control & safety prompts — no API key needed"
             )
         }
@@ -399,7 +400,7 @@ fun PlaygroundScreen(
                                 sendBtnCenter = Offset(b.center.x, b.center.y)
                             }
                         ) {
-                            Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Send", fontWeight = FontWeight.Bold)
                         }

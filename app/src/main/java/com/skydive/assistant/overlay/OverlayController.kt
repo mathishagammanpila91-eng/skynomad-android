@@ -65,6 +65,7 @@ class OverlayController(
     private var cbResumeTakeover: () -> Unit = {}
     private var cbCycleMode: () -> Unit = {}
     private var cbMinimizeToggle: () -> Unit = {}
+    private var cbCloseOverlay: () -> Unit = {}
 
     fun bindCallbacks(
         onSubmitPrompt: (String) -> Unit,
@@ -75,7 +76,8 @@ class OverlayController(
         onCancelSafety: () -> Unit,
         onResumeAfterTakeover: () -> Unit,
         onCycleMode: () -> Unit,
-        onMinimizeToggle: () -> Unit
+        onMinimizeToggle: () -> Unit,
+        onCloseOverlay: () -> Unit
     ) {
         cbSubmitPrompt = onSubmitPrompt
         cbToggleMic = onToggleMic
@@ -86,6 +88,7 @@ class OverlayController(
         cbResumeTakeover = onResumeAfterTakeover
         cbCycleMode = onCycleMode
         cbMinimizeToggle = onMinimizeToggle
+        cbCloseOverlay = onCloseOverlay
     }
 
     fun isAttached(): Boolean = attached
@@ -160,7 +163,8 @@ class OverlayController(
                 onCancelSafety = cbCancelSafety,
                 onResumeTakeover = cbResumeTakeover,
                 onCycleMode = cbCycleMode,
-                onMinimizeToggle = cbMinimizeToggle
+                onMinimizeToggle = cbMinimizeToggle,
+                onCloseOverlay = cbCloseOverlay
             )
 
             runCatching {

@@ -155,13 +155,13 @@ fun HomeScreen(
 
         // Quick Try Prompt Chips
         item {
-            SectionTitle("Quick Commands", "Tap to run on the live Skydive overlay")
+            SectionTitle("Quick Commands", "Tap to run on the live Skynomad overlay")
             Spacer(Modifier.height(8.dp))
             val quickPrompts = listOf(
+                "Open YouTube and search lo-fi",
+                "Go to WhatsApp",
                 "Demo cursor tour",
                 "Scroll down",
-                "Open Settings",
-                "Show me Quick",
                 "Clear annotations"
             )
             Row(
@@ -218,7 +218,7 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        "Launch Skydive to see the top floating pill, animated mouse cursor, and live action trace here.",
+                        "Launch Skynomad to see the top floating pill, animated mouse cursor, and live action trace here.",
                         color = SkydiveMuted,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(16.dp)
@@ -278,7 +278,7 @@ private fun HeroStatusCard(
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(
-                            "Skydive",
+                            "Skynomad",
                             color = SkydiveText,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold
@@ -357,7 +357,7 @@ private fun HeroStatusCard(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (active) "Stop Skydive Overlay" else "Launch Skydive Overlay & Cursor",
+                    if (active) "Stop Skynomad Overlay" else "Launch Skynomad Overlay & Cursor",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
                 )

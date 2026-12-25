@@ -4,11 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Rect
+import com.skydive.assistant.data.ActionSpeed
 import com.skydive.assistant.data.AgentAction
 import com.skydive.assistant.data.AgentStatus
 import com.skydive.assistant.data.AnnotationItem
 import com.skydive.assistant.data.AnnotationShape
-import com.skydive.assistant.data.ExecutionMode
 import com.skydive.assistant.data.SafetyPrompt
 import com.skydive.assistant.data.ScreenNode
 import com.skydive.assistant.data.SessionManager
@@ -29,9 +29,9 @@ import java.util.UUID
 import kotlin.coroutines.resume
 
 /**
- * Orchestrates the real-time Skydive loop:
- * perceive (UI tree + optional vision) -> fast local route or LLM -> safety review ->
- * smooth AI mouse animation -> execute gesture/annotation -> repeat or steer mid-task.
+ * Orchestrates the real-time Skynomad loop:
+ * perceive (UI tree + optional vision) -> fast local route or BYOK LLM -> safety review ->
+ * smooth AI mouse animation -> human-like typing/searching/app-opening -> repeat or steer mid-task.
  */
 class SkydiveAgentEngine(
     private val context: Context,
@@ -51,7 +51,6 @@ class SkydiveAgentEngine(
     private val stepHistory = ArrayList<String>()
 
     init {
-        // Wire user takeover detection from Accessibility Service if already connected
         SkydiveAccessibilityService.instance?.onUserTakeoverDetected = { handleUserTakeover() }
     }
 
@@ -59,7 +58,6 @@ class SkydiveAgentEngine(
         val clean = prompt.trim()
         if (clean.isEmpty()) return
 
-        // Mid-task steering: cancel prior step loop and pivot immediately to the new instruction
         activeJob?.cancel()
         safetyGate?.complete(false)
         safetyGate = null
@@ -73,13 +71,12 @@ class SkydiveAgentEngine(
             it.copy(
                 activeTask = clean,
                 status = AgentStatus.THINKING,
-                statusDetail = "Analyzing screen...",
+                statusDetail = "Reading screen...",
                 latestReply = "",
                 pendingSafetyPrompt = null
             )
         }
 
-        // Keep takeover hook attached
         SkydiveAccessibilityService.instance?.onUserTakeoverDetected = { handleUserTakeover() }
 
         activeJob = scope.launch {
@@ -181,7 +178,6 @@ class SkydiveAgentEngine(
             val a11y = SkydiveAccessibilityService.instance
             val nodes = a11y?.snapshotScreenNodes() ?: emptyList()
 
-            // Step 1: Try instant zero-latency local router on step 1
             if (step == 1) {
                 val localPlan = localRouter.route(goal, nodes, w, h, settings.executionMode)
                 if (localPlan != null) {
@@ -196,7 +192,27 @@ class SkydiveAgentEngine(
                 }
             }
 
-            // Step 2: Vision/LLM planner (BYOK)
+            // If no API key is set and local router didn't match, don't spam a red error popup
+            val isLocalUrl = settings.baseUrl.contains("127.0.0.1") ||
+                settings.baseUrl.contains("10.0.2.2") ||
+                settings.baseUrl.contains("localhost")
+            if (settings.apiKey.isBlank() && !isLocalUrl) {
+                val hint = "Try: \"Open YouTube and search…\", \"Go to WhatsApp\", or add an API key in Settings."
+                sessionManager.log("agent", hint)
+                sessionManager.updateState {
+                    it.copy(
+                        status = AgentStatus.IDLE,
+                        statusDetail = "Tap waveform or type",
+                        latestReply = hint
+                    )
+                }
+                delay(3200L)
+                if (sessionManager.state.value.latestReply == hint) {
+                    sessionManager.updateState { it.copy(latestReply = "") }
+                }
+                return
+            }
+
             sessionManager.updateState {
                 it.copy(
                     status = AgentStatus.THINKING,
@@ -226,12 +242,12 @@ class SkydiveAgentEngine(
                 sessionManager.updateState {
                     it.copy(
                         status = AgentStatus.ERROR,
-                        statusDetail = "Check API key or try a local command",
+                        statusDetail = "Model connection issue",
                         latestReply = msg
                     )
                 }
-                delay(2600L)
-                finishIdle(msg)
+                delay(2800L)
+                finishIdle("")
                 return
             }
 
@@ -259,7 +275,7 @@ class SkydiveAgentEngine(
             val prompt = SafetyPrompt(
                 id = UUID.randomUUID().toString(),
                 title = "Review sensitive step",
-                reason = plan.sensitiveReason.ifBlank { "Skydive wants to confirm before acting." },
+                reason = plan.sensitiveReason.ifBlank { "Skynomad wants to confirm before acting." },
                 actionSummary = plan.thought.ifBlank { "Proceed with next step?" }
             )
             if (!awaitSafetyApproval(prompt)) {
@@ -305,7 +321,7 @@ class SkydiveAgentEngine(
                 overlayController.pulseClick(action.x, action.y, longPress = false)
                 val ok = a11y?.performTap(action.x, action.y) ?: false
                 val logMsg = if (ok) "Tapped ${action.label.ifBlank { "(${action.x.toInt()},${action.y.toInt()})" }}"
-                else "Moved cursor to ${action.label.ifBlank { "(${action.x.toInt()},${action.y.toInt()})" }} (enable Accessibility to tap)"
+                else "Moved cursor to ${action.label.ifBlank { "(${action.x.toInt()},${action.y.toInt()})" }}"
                 stepHistory.add(logMsg)
                 sessionManager.log("action", logMsg)
                 sessionManager.incrementStep()
@@ -343,7 +359,7 @@ class SkydiveAgentEngine(
                     a11y?.performTap(action.x, action.y)
                     delay(240L)
                 }
-                val ok = a11y?.typeTextIntoFocused(action.text, action.x, action.y) ?: false
+                val ok = typeHumanLike(a11y, action.text, action.x, action.y, action.submit, speed)
                 stepHistory.add("Typed \"${action.text.take(28)}\"")
                 sessionManager.log("action", if (ok) "Typed \"${action.text}\"" else "Focus an input field & enable Accessibility to type")
                 sessionManager.incrementStep()
@@ -370,7 +386,23 @@ class SkydiveAgentEngine(
                     sessionManager.log("agent", "Could not find installed app: ${action.query}")
                 }
                 sessionManager.incrementStep()
-                delay(speed.postActionDelayMs + 250L)
+                delay(speed.postActionDelayMs + 300L)
+            }
+
+            is AgentAction.OpenAppViaCursor -> {
+                executeOpenAppViaCursor(action.query, speed)
+            }
+
+            is AgentAction.SearchInApp -> {
+                executeSearchInApp(action.query, action.submit, speed)
+            }
+
+            is AgentAction.TapLabel -> {
+                val freshNodes = a11y?.snapshotScreenNodes() ?: nodes
+                val match = freshNodes.firstOrNull { it.label.contains(action.query, ignoreCase = true) }
+                if (match != null) {
+                    executeSingleAction(AgentAction.Tap(match.centerX, match.centerY, match.label), freshNodes)
+                }
             }
 
             is AgentAction.OpenSettings -> {
@@ -465,6 +497,186 @@ class SkydiveAgentEngine(
         }
     }
 
+    /**
+     * Opens an app naturally through the AI cursor:
+     * 1) Checks current screen for the app icon; if not visible, presses Home to show launcher.
+     * 2) If icon is on Home screen, glides the cursor onto it, pulses click, and taps it.
+     * 3) Otherwise swipes up into the App Drawer, checks again, and falls back seamlessly to launching.
+     */
+    private suspend fun executeOpenAppViaCursor(query: String, speed: ActionSpeed) {
+        val a11y = SkydiveAccessibilityService.instance
+        val displayName = localRouter.resolveAppDisplayName(query)
+        val (w, h) = overlayController.getDisplaySize()
+
+        sessionManager.updateState {
+            it.copy(status = AgentStatus.ACTING, statusDetail = "Opening $displayName")
+        }
+
+        if (a11y != null) {
+            var currentNodes = a11y.snapshotScreenNodes()
+            var iconNode = findAppIconNode(currentNodes, displayName, query)
+
+            if (iconNode == null) {
+                // Move cursor toward bottom home area & go Home so launcher icons appear
+                moveCursorAwait(w * 0.5f, h * 0.92f, speed.moveDurationMs, "Home")
+                a11y.performGlobal("home")
+                delay(550L)
+                currentNodes = a11y.snapshotScreenNodes()
+                iconNode = findAppIconNode(currentNodes, displayName, query)
+            }
+
+            if (iconNode == null) {
+                // Swipe up smoothly to open App Drawer
+                val sx = w * 0.5f
+                moveCursorAwait(sx, h * 0.78f, speed.moveDurationMs / 2, "Apps")
+                overlayController.drawSwipeTrace(sx, h * 0.78f, sx, h * 0.25f)
+                a11y.performSwipe(sx, h * 0.78f, sx, h * 0.25f, speed.swipeDurationMs)
+                delay(520L)
+                currentNodes = a11y.snapshotScreenNodes()
+                iconNode = findAppIconNode(currentNodes, displayName, query)
+            }
+
+            if (iconNode != null) {
+                moveCursorAwait(iconNode.centerX, iconNode.centerY, speed.moveDurationMs, displayName)
+                delay(speed.preClickPauseMs)
+                overlayController.pulseClick(iconNode.centerX, iconNode.centerY)
+                a11y.performTap(iconNode.centerX, iconNode.centerY)
+                stepHistory.add("Tapped $displayName icon")
+                sessionManager.log("action", "Opened $displayName via cursor")
+                sessionManager.incrementStep()
+                delay(850L)
+                return
+            }
+        }
+
+        // Seamless fallback: animate cursor to center launch point and open intent
+        moveCursorAwait(w * 0.5f, h * 0.5f, speed.moveDurationMs, displayName)
+        overlayController.pulseClick(w * 0.5f, h * 0.5f)
+        val intent = localRouter.resolveLaunchIntent(query)
+        if (intent != null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
+            stepHistory.add("Opened $displayName")
+            sessionManager.log("action", "Opened $displayName")
+        } else {
+            sessionManager.log("agent", "App \"$query\" not found on device.")
+        }
+        sessionManager.incrementStep()
+        delay(900L)
+    }
+
+    /**
+     * Searches inside the currently open app (WhatsApp, YouTube, Chrome, Settings, websites)
+     * by moving the cursor to the search icon/box, tapping it, typing progressively like a human,
+     * and submitting.
+     */
+    private suspend fun executeSearchInApp(query: String, submit: Boolean, speed: ActionSpeed) {
+        val a11y = SkydiveAccessibilityService.instance
+        if (a11y == null) {
+            sessionManager.log("agent", "Enable Accessibility Screen Control to search inside apps.")
+            return
+        }
+
+        sessionManager.updateState {
+            it.copy(status = AgentStatus.ACTING, statusDetail = "Searching \"$query\"")
+        }
+
+        var nodes = a11y.snapshotScreenNodes()
+        var inputNode = findEditableOrSearchInput(nodes)
+
+        if (inputNode == null) {
+            val searchBtn = findSearchTriggerNode(nodes)
+            if (searchBtn != null) {
+                moveCursorAwait(searchBtn.centerX, searchBtn.centerY, speed.moveDurationMs, "Search")
+                delay(speed.preClickPauseMs)
+                overlayController.pulseClick(searchBtn.centerX, searchBtn.centerY)
+                a11y.performTap(searchBtn.centerX, searchBtn.centerY)
+                delay(650L)
+                nodes = a11y.snapshotScreenNodes()
+                inputNode = findEditableOrSearchInput(nodes)
+            }
+        }
+
+        if (inputNode != null) {
+            moveCursorAwait(inputNode.centerX, inputNode.centerY, speed.moveDurationMs, "Type")
+            delay(speed.preClickPauseMs)
+            overlayController.pulseClick(inputNode.centerX, inputNode.centerY)
+            a11y.performTap(inputNode.centerX, inputNode.centerY)
+            delay(280L)
+            typeHumanLike(a11y, query, inputNode.centerX, inputNode.centerY, submit, speed)
+            stepHistory.add("Searched \"$query\"")
+            sessionManager.log("action", "Typed & searched \"$query\"")
+        } else {
+            // Last resort: try typing into currently focused node
+            val ok = typeHumanLike(a11y, query, -1f, -1f, submit, speed)
+            sessionManager.log(
+                "action",
+                if (ok) "Typed \"$query\"" else "Couldn't find a search box on this screen."
+            )
+        }
+        sessionManager.incrementStep()
+        delay(speed.postActionDelayMs)
+    }
+
+    private suspend fun typeHumanLike(
+        a11y: SkydiveAccessibilityService?,
+        text: String,
+        x: Float,
+        y: Float,
+        submit: Boolean,
+        speed: ActionSpeed
+    ): Boolean {
+        if (a11y == null) return false
+        val stepSize = when (speed) {
+            ActionSpeed.DELIBERATE -> 2
+            ActionSpeed.BALANCED -> 4
+            ActionSpeed.FAST -> 8
+        }
+        val charDelay = when (speed) {
+            ActionSpeed.DELIBERATE -> 65L
+            ActionSpeed.BALANCED -> 38L
+            ActionSpeed.FAST -> 18L
+        }
+
+        var idx = stepSize
+        while (idx < text.length) {
+            val chunk = text.substring(0, idx)
+            if (!a11y.typeTextIntoFocused(chunk, x, y, submit = false)) break
+            delay(charDelay)
+            idx += stepSize
+        }
+        return a11y.typeTextIntoFocused(text, x, y, submit = submit)
+    }
+
+    private fun findAppIconNode(nodes: List<ScreenNode>, displayName: String, rawQuery: String): ScreenNode? {
+        val d = displayName.lowercase()
+        val q = rawQuery.lowercase()
+        return nodes.firstOrNull {
+            val lbl = it.label.lowercase()
+            lbl.isNotBlank() && (lbl == d || lbl == q || lbl.contains(d) || lbl.contains(q))
+        }
+    }
+
+    private fun findEditableOrSearchInput(nodes: List<ScreenNode>): ScreenNode? {
+        return nodes.firstOrNull { it.editable }
+            ?: nodes.firstOrNull {
+                val id = it.viewId.lowercase()
+                val lbl = it.label.lowercase()
+                id.contains("url_bar") || id.contains("search_src_text") ||
+                    id.contains("search_box") || id.contains("omnibox") ||
+                    lbl.contains("search or type") || lbl.contains("ask meta ai or search")
+            }
+    }
+
+    private fun findSearchTriggerNode(nodes: List<ScreenNode>): ScreenNode? {
+        return nodes.firstOrNull {
+            val lbl = it.label.lowercase()
+            val id = it.viewId.lowercase()
+            (it.clickable || id.contains("search")) &&
+                (lbl.contains("search") || id.contains("search") || id.contains("menu_item_search") || lbl.contains("find"))
+        }
+    }
+
     private suspend fun moveCursorAwait(x: Float, y: Float, durationMs: Long, label: String) {
         suspendCancellableCoroutine { cont ->
             overlayController.moveCursor(x, y, durationMs, label) {
@@ -493,7 +705,7 @@ class SkydiveAgentEngine(
         sessionManager.updateState {
             it.copy(
                 status = AgentStatus.IDLE,
-                statusDetail = "Tap mic or type to steer your phone",
+                statusDetail = "Tap waveform or type to steer",
                 latestReply = if (keepReply) summary else "",
                 pendingSafetyPrompt = null
             )

@@ -51,7 +51,8 @@ class FloatingHudView(
     private val onCancelSafety: () -> Unit,
     private val onResumeTakeover: () -> Unit,
     private val onCycleMode: () -> Unit,
-    private val onMinimizeToggle: () -> Unit
+    private val onMinimizeToggle: () -> Unit,
+    private val onCloseOverlay: () -> Unit
 ) : FrameLayout(context) {
 
     private val density = resources.displayMetrics.density
@@ -72,6 +73,7 @@ class FloatingHudView(
     private val clearBtn: TextView
     private val stopBtn: TextView
     private val minBtn: TextView
+    private val closeBtn: TextView
 
     private val inputRow: LinearLayout
     private val promptInput: EditText
@@ -146,6 +148,11 @@ class FloatingHudView(
             setOnClickListener { onMinimizeToggle() }
         }
 
+        closeBtn = makeIconBtn("✕", "Close Skynomad").apply {
+            setTextColor(0xFFFCA5A5.toInt())
+            setOnClickListener { onCloseOverlay() }
+        }
+
         pillBar.addView(statusDot)
         pillBar.addView(waveformView)
         pillBar.addView(modeChip)
@@ -153,6 +160,7 @@ class FloatingHudView(
         pillBar.addView(clearBtn)
         pillBar.addView(stopBtn)
         pillBar.addView(minBtn)
+        pillBar.addView(closeBtn)
 
         // Draggable handle across the pill background
         val dragListener = makeDragTouchListener()
@@ -172,7 +180,7 @@ class FloatingHudView(
         }
 
         promptInput = EditText(context).apply {
-            hint = "Tell Skydive what to do or point at..."
+            hint = "Tell Skynomad what to do or search..."
             setHintTextColor(0x99CBD5E1.toInt())
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
@@ -435,7 +443,7 @@ class FloatingHudView(
             state.isListening && state.partialTranscript.isNotBlank() -> Pair("Listening", state.partialTranscript)
             state.pendingSafetyPrompt != null -> null
             state.status == AgentStatus.PAUSED_BY_USER -> null
-            state.latestReply.isNotBlank() -> Pair("Skydive · ${state.status.label}", state.latestReply)
+            state.latestReply.isNotBlank() -> Pair("Skynomad · ${state.status.label}", state.latestReply)
             state.status != AgentStatus.IDLE && state.statusDetail.isNotBlank() -> Pair(state.status.label, state.statusDetail)
             else -> null
         }

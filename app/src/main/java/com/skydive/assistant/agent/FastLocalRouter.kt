@@ -11,9 +11,10 @@ import com.skydive.assistant.data.ScreenNode
 import kotlin.math.min
 
 /**
- * Zero-latency deterministic command router inspired by Skydive / Freefall's instant path.
- * Handles common OS actions, app launches, UI element clicks, Teach/Guide circles & arrows,
- * annotation clearing, and interactive showcase demos without waiting on a cloud round-trip.
+ * Natural-language, zero-latency local command router for Skynomad.
+ * Handles multi-step commands ("open WhatsApp and search for John", "go to YouTube and search...",
+ * "open Chrome and go to youtube.com", "take me back to the app") with cursor-driven execution
+ * and no API key required.
  */
 class FastLocalRouter(private val context: Context) {
 
@@ -25,7 +26,52 @@ class FastLocalRouter(private val context: Context) {
         mode: ExecutionMode
     ): AgentStepPlan? {
         val raw = prompt.trim()
+        if (raw.isEmpty()) return null
         val p = raw.lowercase()
+
+        // Split compound instructions like "go to WhatsApp and search for Mom"
+        val clauses = splitCompoundClauses(raw)
+        if (clauses.size > 1) {
+            val combinedActions = ArrayList<AgentAction>()
+            val summaries = ArrayList<String>()
+            for (clause in clauses) {
+                val sub = routeSingleClause(clause, nodes, screenW, screenH, mode, allowFuzzyNodeFallback = false)
+                if (sub != null) {
+                    sub.actions.filterNot { it is AgentAction.Done }.forEach { combinedActions.add(it) }
+                    summaries.add(sub.reply ?: clause)
+                }
+            }
+            if (combinedActions.isNotEmpty()) {
+                combinedActions.add(AgentAction.Done("Completed: $raw"))
+                return AgentStepPlan(
+                    thought = "Multi-step local execution (${clauses.size} steps)",
+                    reply = summaries.joinToString(" → "),
+                    actions = combinedActions,
+                    finished = true
+                )
+            }
+        }
+
+        return routeSingleClause(raw, nodes, screenW, screenH, mode, allowFuzzyNodeFallback = true)
+    }
+
+    private fun splitCompoundClauses(raw: String): List<String> {
+        val normalized = raw
+            .replace(Regex(",?\\s+and\\s+then\\s+", RegexOption.IGNORE_CASE), " ||| ")
+            .replace(Regex(",?\\s+then\\s+", RegexOption.IGNORE_CASE), " ||| ")
+            .replace(Regex("\\s+and\\s+(?=(?:search|find|look|type|write|open|go|tap|click|scroll|swipe|press|take|navigate|close|clear)\\b)", RegexOption.IGNORE_CASE), " ||| ")
+        return normalized.split("|||").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun routeSingleClause(
+        raw: String,
+        nodes: List<ScreenNode>,
+        screenW: Int,
+        screenH: Int,
+        mode: ExecutionMode,
+        allowFuzzyNodeFallback: Boolean
+    ): AgentStepPlan? {
+        val p = raw.lowercase().trim(' ', '.', '!', '?')
         val guideOnly = mode == ExecutionMode.GUIDE_ME ||
             p.startsWith("where ") ||
             p.startsWith("show me") ||
@@ -42,35 +88,46 @@ class FastLocalRouter(private val context: Context) {
         ) {
             return AgentStepPlan(
                 thought = "Clearing all on-screen annotations",
-                reply = "Cleared all annotations.",
+                reply = "Cleared annotations.",
                 actions = listOf(AgentAction.ClearAnnotations, AgentAction.Done("Cleared annotations")),
                 finished = true
             )
         }
 
-        // 2. Demo mouse tour (instant showcase of cursor + ripple + annotation)
+        // 2. Demo mouse tour
         if (p.contains("demo") || p.contains("cursor tour") || p.contains("test mouse") || p.contains("show cursor")) {
             val cx = screenW * 0.5f
             val cy = screenH * 0.5f
             val r = min(screenW, screenH) * 0.14f
             return AgentStepPlan(
-                thought = "Running interactive Skydive cursor & overlay tour",
-                reply = "Watch the AI cursor glide, circle, point, and tap!",
+                thought = "Running interactive Skynomad cursor & overlay tour",
+                reply = "Watch the cursor glide, circle, point, and scroll.",
                 actions = listOf(
                     AgentAction.ClearAnnotations,
-                    AgentAction.AnnotateCircle(cx, cy - screenH * 0.10f, r, "Live Guide circle — tap ✕ to dismiss"),
+                    AgentAction.AnnotateCircle(cx, cy - screenH * 0.10f, r, "Guide circle — tap ✕ to dismiss"),
                     AgentAction.AnnotateArrow(screenW * 0.22f, screenH * 0.26f, cx - r * 0.7f, cy - screenH * 0.12f, "Pointing arrow"),
-                    AgentAction.Wait(700L),
+                    AgentAction.Wait(650L),
                     AgentAction.Swipe(cx, screenH * 0.62f, cx, screenH * 0.36f, "smooth scroll demo"),
-                    AgentAction.Done("Demo complete! Try typing or speaking any command.")
+                    AgentAction.Done("Demo complete.")
                 ),
                 finished = true
             )
         }
 
-        // 3. Global navigation
+        // 3. Return to Skynomad or previous app / back navigation
+        if (p.contains("back to skynomad") || p.contains("back to skyfall") || p.contains("back to skydive") ||
+            p.contains("open skynomad") || p == "return to app" || p == "go back to the app" || p == "take me back to the app"
+        ) {
+            return AgentStepPlan(
+                thought = "Returning to Skynomad or previous app",
+                reply = "Taking you back.",
+                actions = listOf(AgentAction.OpenAppViaCursor("Skynomad"), AgentAction.Done("Returned")),
+                finished = true
+            )
+        }
+
         when {
-            p == "go back" || p == "back" || p == "navigate back" -> {
+            p == "go back" || p == "back" || p == "navigate back" || p == "take me back" -> {
                 return AgentStepPlan(
                     thought = "Global back navigation",
                     reply = "Going back.",
@@ -78,18 +135,18 @@ class FastLocalRouter(private val context: Context) {
                     finished = true
                 )
             }
-            p == "go home" || p == "home" || p == "home screen" -> {
+            p == "go home" || p == "home" || p == "home screen" || p == "go to home" -> {
                 return AgentStepPlan(
                     thought = "Global home navigation",
-                    reply = "Going to the home screen.",
+                    reply = "Going home.",
                     actions = listOf(AgentAction.GlobalNav("home"), AgentAction.Done("Opened home screen")),
                     finished = true
                 )
             }
-            p.contains("recents") || p.contains("app switcher") || p.contains("recent apps") -> {
+            p.contains("recents") || p.contains("app switcher") || p.contains("recent apps") || p.contains("previous app") -> {
                 return AgentStepPlan(
                     thought = "Opening recent apps",
-                    reply = "Opening app switcher.",
+                    reply = "Opening recent apps.",
                     actions = listOf(AgentAction.GlobalNav("recents"), AgentAction.Done("Opened recents")),
                     finished = true
                 )
@@ -117,7 +174,7 @@ class FastLocalRouter(private val context: Context) {
         when {
             p.contains("scroll down") || p.contains("swipe up") || p == "down" -> {
                 return AgentStepPlan(
-                    thought = "Scrolling screen down",
+                    thought = "Scrolling down",
                     reply = "Scrolling down.",
                     actions = listOf(
                         AgentAction.Swipe(cx, screenH * 0.72f, cx, screenH * 0.28f, "down"),
@@ -128,7 +185,7 @@ class FastLocalRouter(private val context: Context) {
             }
             p.contains("scroll up") || p.contains("swipe down") || p == "up" -> {
                 return AgentStepPlan(
-                    thought = "Scrolling screen up",
+                    thought = "Scrolling up",
                     reply = "Scrolling up.",
                     actions = listOf(
                         AgentAction.Swipe(cx, screenH * 0.30f, cx, screenH * 0.74f, "up"),
@@ -161,21 +218,90 @@ class FastLocalRouter(private val context: Context) {
             }
         }
 
-        // 5. Type text directly
-        if (p.startsWith("type ")) {
-            val text = raw.substring(5).trim()
-            if (text.isNotEmpty()) {
-                return AgentStepPlan(
-                    thought = "Typing text into focused field",
-                    reply = "Typing \"$text\"",
-                    actions = listOf(AgentAction.TypeText(text, submit = false), AgentAction.Done("Typed text")),
-                    finished = true
-                )
-            }
+        // 5. Search inside current app or website ("search for X", "search X", "look up X", "find conversation X")
+        val searchQuery = extractSearchQuery(raw)
+        if (searchQuery != null) {
+            return AgentStepPlan(
+                thought = "Searching in current app for \"$searchQuery\"",
+                reply = "Searching for \"$searchQuery\"",
+                actions = listOf(
+                    AgentAction.SearchInApp(query = searchQuery, submit = true, openFirstMatch = false),
+                    AgentAction.Done("Searched $searchQuery")
+                ),
+                finished = true
+            )
         }
 
-        // 6. Match visible UI elements on screen (both Act and Guide mode!)
-        val targetQuery = extractTargetQuery(p)
+        // 6. Type text directly ("type hello", "write hello", "enter hello")
+        val typePayload = extractTypePayload(raw)
+        if (typePayload != null) {
+            return AgentStepPlan(
+                thought = "Typing text into focused field",
+                reply = "Typing \"$typePayload\"",
+                actions = listOf(
+                    AgentAction.TypeText(typePayload, submit = p.contains("and press enter") || p.contains("and submit")),
+                    AgentAction.Done("Typed text")
+                ),
+                finished = true
+            )
+        }
+
+        // 7. Open URL / website in Chrome ("go to youtube.com", "open google.com")
+        val urlMatch = Regex("""(?:go to|open|visit|navigate to)\s+([a-z0-9.-]+\.[a-z]{2,}(?:/\S*)?)""", RegexOption.IGNORE_CASE).find(raw)
+        if (urlMatch != null) {
+            val url = urlMatch.groupValues[1]
+            return AgentStepPlan(
+                thought = "Opening $url in browser",
+                reply = "Opening $url in Chrome.",
+                actions = listOf(
+                    AgentAction.OpenAppViaCursor("Chrome"),
+                    AgentAction.Wait(500L),
+                    AgentAction.SearchInApp(query = url, submit = true, openFirstMatch = false),
+                    AgentAction.Done("Opened $url")
+                ),
+                finished = true
+            )
+        }
+
+        // 8. System Settings shortcuts
+        if (p.contains("wifi settings") || p.contains("wi-fi settings") || p == "open wifi") {
+            return AgentStepPlan(
+                thought = "Opening Wi-Fi settings",
+                reply = "Opening Wi-Fi settings.",
+                actions = listOf(AgentAction.OpenSettings(Settings.ACTION_WIFI_SETTINGS), AgentAction.Done("Opened Wi-Fi settings")),
+                finished = true
+            )
+        }
+        if (p.contains("bluetooth settings") || p == "open bluetooth") {
+            return AgentStepPlan(
+                thought = "Opening Bluetooth settings",
+                reply = "Opening Bluetooth settings.",
+                actions = listOf(AgentAction.OpenSettings(Settings.ACTION_BLUETOOTH_SETTINGS), AgentAction.Done("Opened Bluetooth settings")),
+                finished = true
+            )
+        }
+        if (p.contains("display settings") || p.contains("brightness settings")) {
+            return AgentStepPlan(
+                thought = "Opening Display settings",
+                reply = "Opening Display settings.",
+                actions = listOf(AgentAction.OpenSettings(Settings.ACTION_DISPLAY_SETTINGS), AgentAction.Done("Opened Display settings")),
+                finished = true
+            )
+        }
+
+        // 9. Open / Go to installed app via cursor ("open YouTube", "go to WhatsApp", "launch Chrome")
+        val appTarget = extractOpenAppTarget(raw)
+        if (appTarget != null && hasMatchingApp(appTarget)) {
+            return AgentStepPlan(
+                thought = "Opening $appTarget via cursor",
+                reply = "Moving cursor to open $appTarget.",
+                actions = listOf(AgentAction.OpenAppViaCursor(appTarget), AgentAction.Done("Opened $appTarget")),
+                finished = true
+            )
+        }
+
+        // 10. Match visible UI elements on screen (both Act and Guide mode!)
+        val targetQuery = extractTargetQuery(p) ?: if (allowFuzzyNodeFallback) p else null
         if (targetQuery != null && nodes.isNotEmpty()) {
             val match = findBestNode(nodes, targetQuery)
             if (match != null) {
@@ -214,46 +340,33 @@ class FastLocalRouter(private val context: Context) {
             }
         }
 
-        // 7. System Settings shortcuts
-        if (p.contains("wifi settings") || p.contains("wi-fi settings") || p == "open wifi") {
-            return AgentStepPlan(
-                thought = "Opening Wi-Fi settings",
-                reply = "Opening Wi-Fi settings.",
-                actions = listOf(AgentAction.OpenSettings(Settings.ACTION_WIFI_SETTINGS), AgentAction.Done("Opened Wi-Fi settings")),
-                finished = true
-            )
-        }
-        if (p.contains("bluetooth settings") || p == "open bluetooth") {
-            return AgentStepPlan(
-                thought = "Opening Bluetooth settings",
-                reply = "Opening Bluetooth settings.",
-                actions = listOf(AgentAction.OpenSettings(Settings.ACTION_BLUETOOTH_SETTINGS), AgentAction.Done("Opened Bluetooth settings")),
-                finished = true
-            )
-        }
-        if (p.contains("display settings") || p.contains("brightness settings")) {
-            return AgentStepPlan(
-                thought = "Opening Display settings",
-                reply = "Opening Display settings.",
-                actions = listOf(AgentAction.OpenSettings(Settings.ACTION_DISPLAY_SETTINGS), AgentAction.Done("Opened Display settings")),
-                finished = true
-            )
-        }
-
-        // 8. Open installed app
-        if (p.startsWith("open ") || p.startsWith("launch ") || p.startsWith("start ")) {
-            val query = raw.substringAfter(' ').trim()
-            if (query.isNotEmpty() && hasMatchingApp(query)) {
-                return AgentStepPlan(
-                    thought = "Launching app matching \"$query\"",
-                    reply = "Opening $query.",
-                    actions = listOf(AgentAction.OpenApp(query), AgentAction.Done("Opened $query")),
-                    finished = true
-                )
-            }
-        }
-
         return null
+    }
+
+    private fun extractSearchQuery(raw: String): String? {
+        val patterns = listOf(
+            Regex("""^(?:search\s+for\s+the\s+conversation\s+|search\s+for\s+conversation\s+|search\s+for\s+|search\s+|find\s+|look\s+up\s+)(.+)$""", RegexOption.IGNORE_CASE)
+        )
+        for (rx in patterns) {
+            val m = rx.find(raw.trim()) ?: continue
+            val q = m.groupValues[1]
+                .replace(Regex("""\s+(?:on|in)\s+(?:youtube|whatsapp|chrome|google|the\s+app)$""", RegexOption.IGNORE_CASE), "")
+                .trim(' ', '.', '!', '?', '"', '\'')
+            if (q.isNotBlank()) return q
+        }
+        return null
+    }
+
+    private fun extractTypePayload(raw: String): String? {
+        val rx = Regex("""^(?:type|write|enter)\s+(.+)$""", RegexOption.IGNORE_CASE)
+        val m = rx.find(raw.trim()) ?: return null
+        return m.groupValues[1].trim(' ', '"', '\'').takeIf { it.isNotBlank() }
+    }
+
+    private fun extractOpenAppTarget(raw: String): String? {
+        val rx = Regex("""^(?:open|launch|start|go\s+to|switch\s+to)\s+(?:the\s+)?(.+?)(?:\s+app)?$""", RegexOption.IGNORE_CASE)
+        val m = rx.find(raw.trim()) ?: return null
+        return m.groupValues[1].trim(' ', '.', '!', '?', '"', '\'').takeIf { it.isNotBlank() }
     }
 
     private fun extractTargetQuery(lowerPrompt: String): String? {
@@ -296,7 +409,7 @@ class FastLocalRouter(private val context: Context) {
                 best = n
             }
         }
-        return if (bestScore >= 22) best else null
+        return if (bestScore >= 28) best else null
     }
 
     fun resolveLaunchIntent(query: String): Intent? {
@@ -313,6 +426,20 @@ class FastLocalRouter(private val context: Context) {
             it.loadLabel(pm).toString().lowercase().contains(q)
         } ?: return null
         return pm.getLaunchIntentForPackage(match.activityInfo.packageName)
+    }
+
+    fun resolveAppDisplayName(query: String): String {
+        val q = query.lowercase().trim()
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        val apps = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+        val match = apps.firstOrNull {
+            it.loadLabel(pm).toString().lowercase() == q
+        } ?: apps.firstOrNull {
+            it.loadLabel(pm).toString().lowercase().contains(q)
+        }
+        return match?.loadLabel(pm)?.toString() ?: query
     }
 
     private fun hasMatchingApp(query: String): Boolean = resolveLaunchIntent(query) != null

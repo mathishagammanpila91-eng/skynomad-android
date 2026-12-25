@@ -121,13 +121,17 @@ class SkydiveAccessibilityService : AccessibilityService() {
             }
 
             val interactive = node.isClickable || node.isEditable || node.isCheckable || node.isScrollable
-            if (validBounds && (interactive || (label.isNotEmpty() && label.length <= 90))) {
+            val viewIdShort = node.viewIdResourceName?.substringAfterLast('/') ?: ""
+            val hasUsefulId = viewIdShort.contains("search", ignoreCase = true) ||
+                viewIdShort.contains("menu_item", ignoreCase = true) ||
+                viewIdShort.contains("query", ignoreCase = true)
+            if (validBounds && (interactive || hasUsefulId || (label.isNotEmpty() && label.length <= 90))) {
                 out.add(
                     ScreenNode(
                         id = nextId++,
                         label = label.take(80),
                         className = node.className?.toString().orEmpty(),
-                        viewId = node.viewIdResourceName?.substringAfterLast('/') ?: "",
+                        viewId = viewIdShort,
                         bounds = bounds,
                         clickable = node.isClickable,
                         editable = node.isEditable,
@@ -149,6 +153,10 @@ class SkydiveAccessibilityService : AccessibilityService() {
             walk(root, 0)
         }
         return out
+    }
+
+    fun getActivePackageName(): String {
+        return rootInActiveWindow?.packageName?.toString().orEmpty()
     }
 
     suspend fun performTap(x: Float, y: Float, durationMs: Long = 65L): Boolean {
@@ -189,12 +197,14 @@ class SkydiveAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun typeTextIntoFocused(text: String, targetX: Float = -1f, targetY: Float = -1f): Boolean {
+    fun typeTextIntoFocused(text: String, targetX: Float = -1f, targetY: Float = -1f, submit: Boolean = false): Boolean {
         markAgentGestureWindow(450L)
         val root = rootInActiveWindow ?: return false
 
         val targetNode: AccessibilityNodeInfo? = if (targetX >= 0f && targetY >= 0f) {
             findEditableAt(root, targetX.toInt(), targetY.toInt())
+                ?: root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                ?: findFirstEditable(root)
         } else {
             root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirstEditable(root)
         }
@@ -204,7 +214,13 @@ class SkydiveAccessibilityService : AccessibilityService() {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        return targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        val ok = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (submit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                targetNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            }
+        }
+        return ok
     }
 
     private fun findEditableAt(node: AccessibilityNodeInfo?, x: Int, y: Int): AccessibilityNodeInfo? {

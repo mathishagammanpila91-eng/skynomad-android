@@ -147,6 +147,9 @@ sealed class AgentAction {
     data class TypeText(val text: String, val x: Float = -1f, val y: Float = -1f, val submit: Boolean = false) : AgentAction()
     data class GlobalNav(val kind: String) : AgentAction() // back, home, recents, notifications
     data class OpenApp(val query: String) : AgentAction()
+    data class OpenAppViaCursor(val query: String) : AgentAction()
+    data class SearchInApp(val query: String, val submit: Boolean = true, val openFirstMatch: Boolean = false) : AgentAction()
+    data class TapLabel(val query: String) : AgentAction()
     data class OpenSettings(val section: String) : AgentAction()
     data class AnnotateCircle(val x: Float, val y: Float, val radius: Float, val note: String?) : AgentAction()
     data class AnnotateBox(val left: Float, val top: Float, val right: Float, val bottom: Float, val note: String?) : AgentAction()
