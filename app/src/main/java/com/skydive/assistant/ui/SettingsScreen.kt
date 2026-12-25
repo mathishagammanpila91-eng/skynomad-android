@@ -1,0 +1,345 @@
+package com.skydive.assistant.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.skydive.assistant.data.ActionSpeed
+import com.skydive.assistant.data.AiProvider
+import com.skydive.assistant.data.ExecutionMode
+import com.skydive.assistant.data.SkydiveSettings
+import com.skydive.assistant.ui.theme.SkydiveBlue
+import com.skydive.assistant.ui.theme.SkydiveBorder
+import com.skydive.assistant.ui.theme.SkydiveCyan
+import com.skydive.assistant.ui.theme.SkydiveMuted
+import com.skydive.assistant.ui.theme.SkydiveSurface
+import com.skydive.assistant.ui.theme.SkydiveText
+
+@Composable
+fun SettingsScreen(
+    settings: SkydiveSettings,
+    onUpdate: ((SkydiveSettings) -> SkydiveSettings) -> Unit,
+    onResetMemory: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            SectionTitle("Skydive Settings", "Mirrors Settings → Integrations → Skydive")
+        }
+
+        // Action / Mouse Speed
+        item {
+            SettingsCard("Mouse & Action Speed", "Controls how fast Skydive moves its cursor, clicks, and types.") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionSpeed.entries.forEach { speed ->
+                        val selected = settings.actionSpeed == speed
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onUpdate { it.copy(actionSpeed = speed) } },
+                            label = { Text(speed.label, fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SkydiveBlue.copy(alpha = 0.35f),
+                                selectedLabelColor = SkydiveCyan
+                            )
+                        )
+                    }
+                }
+                Text(settings.actionSpeed.description, color = SkydiveMuted, fontSize = 12.sp)
+
+                Spacer(Modifier.height(10.dp))
+                Text("Cursor size (${"%.1f".format(settings.cursorScale)}×)", color = SkydiveText, fontSize = 13.sp)
+                Slider(
+                    value = settings.cursorScale,
+                    onValueChange = { v -> onUpdate { it.copy(cursorScale = v) } },
+                    valueRange = 0.7f..1.6f,
+                    colors = SliderDefaults.colors(thumbColor = SkydiveCyan, activeTrackColor = SkydiveBlue)
+                )
+                ToggleRow("Always show AI mouse cursor", settings.alwaysShowCursor) { v ->
+                    onUpdate { it.copy(alwaysShowCursor = v) }
+                }
+            }
+        }
+
+        // Behavior & Safety
+        item {
+            SettingsCard("Behavior & Safety", "You are always in control and can steer or interrupt mid-task.") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExecutionMode.entries.forEach { mode ->
+                        val selected = settings.executionMode == mode
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onUpdate { it.copy(executionMode = mode) } },
+                            label = { Text(mode.shortLabel, fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SkydiveBlue.copy(alpha = 0.35f),
+                                selectedLabelColor = SkydiveCyan
+                            )
+                        )
+                    }
+                }
+                Text(settings.executionMode.description, color = SkydiveMuted, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                ToggleRow("Pause before sensitive actions", settings.confirmSensitive) { v ->
+                    onUpdate { it.copy(confirmSensitive = v) }
+                }
+                ToggleRow("Speak replies aloud (TTS)", settings.speakReplies) { v ->
+                    onUpdate { it.copy(speakReplies = v) }
+                }
+                ToggleRow("Attach live screen image for Vision AI", settings.useVisionWhenAvailable) { v ->
+                    onUpdate { it.copy(useVisionWhenAvailable = v) }
+                }
+            }
+        }
+
+        // Accessibility Overlay Colors
+        item {
+            SettingsCard("Overlay & Accessibility Colors", "Customize Skydive's on-screen replies and pointer accent.") {
+                // Live preview bubble
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(settings.overlayBgColor))
+                        .border(1.5.dp, Color(settings.cursorColor), RoundedCornerShape(16.dp))
+                        .padding(14.dp)
+                ) {
+                    Column {
+                        Text(
+                            "Skydive · Guiding",
+                            color = Color(settings.cursorColor),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Tap the highlighted switch to turn on Dark Mode.",
+                            color = Color(settings.overlayTextColor),
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("Cursor accent", color = SkydiveMuted, fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
+                ColorSwatchRow(
+                    colors = listOf(0xFF38BDF8.toInt(), 0xFF60A5FA.toInt(), 0xFF10B981.toInt(), 0xFFF59E0B.toInt(), 0xFFF43F5E.toInt()),
+                    selected = settings.cursorColor
+                ) { c -> onUpdate { it.copy(cursorColor = c) } }
+
+                Spacer(Modifier.height(10.dp))
+                Text("Reply bubble theme", color = SkydiveMuted, fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
+                val themes = listOf(
+                    Triple("Obsidian", 0xEB0F172A.toInt(), 0xFFF8FAFC.toInt()),
+                    Triple("Contrast", 0xF5111111.toInt(), 0xFFFDE047.toInt()),
+                    Triple("Light", 0xF2F8FAFC.toInt(), 0xFF0F172A.toInt()),
+                    Triple("Ocean", 0xEB0C2D48.toInt(), 0xFFE0F2FE.toInt())
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    themes.forEach { (name, bg, fg) ->
+                        FilterChip(
+                            selected = settings.overlayBgColor == bg,
+                            onClick = { onUpdate { it.copy(overlayBgColor = bg, overlayTextColor = fg) } },
+                            label = { Text(name, fontSize = 11.5.sp) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // BYOK AI Provider
+        item {
+            SettingsCard("AI Model Backend (BYOK)", "Works offline with built-in local commands, or connect any vision model.") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(AiProvider.OPENAI, AiProvider.GEMINI).forEach { p ->
+                            FilterChip(
+                                selected = settings.provider == p,
+                                onClick = {
+                                    onUpdate {
+                                        it.copy(provider = p, baseUrl = p.defaultBaseUrl, modelName = p.defaultModel)
+                                    }
+                                },
+                                label = { Text(p.label, fontSize = 11.5.sp) }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(AiProvider.ANTHROPIC_COMPAT, AiProvider.LOCAL_OLLAMA).forEach { p ->
+                            FilterChip(
+                                selected = settings.provider == p,
+                                onClick = {
+                                    onUpdate {
+                                        it.copy(provider = p, baseUrl = p.defaultBaseUrl, modelName = p.defaultModel)
+                                    }
+                                },
+                                label = { Text(p.label, fontSize = 11.5.sp) }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = settings.baseUrl,
+                    onValueChange = { v -> onUpdate { it.copy(baseUrl = v) } },
+                    label = { Text("API Base URL") },
+                    singleLine = true,
+                    colors = fieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = settings.modelName,
+                    onValueChange = { v -> onUpdate { it.copy(modelName = v) } },
+                    label = { Text("Model name") },
+                    singleLine = true,
+                    colors = fieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = settings.apiKey,
+                    onValueChange = { v -> onUpdate { it.copy(apiKey = v) } },
+                    label = { Text("API Key (stored locally on device)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    colors = fieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        // Custom Instructions & Privacy
+        item {
+            SettingsCard("Custom Instructions & Privacy", "Standing rules respected by Skydive on every action.") {
+                OutlinedTextField(
+                    value = settings.customInstructions,
+                    onValueChange = { v -> onUpdate { it.copy(customInstructions = v) } },
+                    label = { Text("Standing preferences") },
+                    minLines = 2,
+                    colors = fieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                ToggleRow("Keep session transcript in app", settings.keepLocalTranscript) { v ->
+                    onUpdate { it.copy(keepLocalTranscript = v) }
+                }
+                Text(
+                    "Privacy guarantee: Screen video frames and microphone audio are processed ephemerally in memory and never saved on disk.",
+                    color = SkydiveMuted,
+                    fontSize = 11.5.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onResetMemory,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, SkydiveBorder)
+                ) {
+                    Text("Reset Skydive Instructions", color = SkydiveText)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCard(title: String, subtitle: String, content: @Composable () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SkydiveSurface),
+        border = BorderStroke(1.dp, SkydiveBorder),
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(title, color = SkydiveText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = SkydiveMuted, fontSize = 12.sp)
+            Spacer(Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = SkydiveText, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = SkydiveBlue)
+        )
+    }
+}
+
+@Composable
+private fun ColorSwatchRow(colors: List<Int>, selected: Int, onPick: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        colors.forEach { argb ->
+            val isSel = argb == selected
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color(argb))
+                    .border(if (isSel) 3.dp else 1.dp, if (isSel) Color.White else SkydiveBorder, CircleShape)
+                    .clickable { onPick(argb) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun fieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = SkydiveCyan,
+    unfocusedBorderColor = SkydiveBorder,
+    focusedTextColor = SkydiveText,
+    unfocusedTextColor = SkydiveText,
+    focusedLabelColor = SkydiveCyan,
+    unfocusedLabelColor = SkydiveMuted
+)

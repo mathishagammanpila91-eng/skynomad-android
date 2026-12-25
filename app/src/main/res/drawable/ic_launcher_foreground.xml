@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer orbital glow ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,18A36,36 0 1,1 53.99,18Z"
+        android:strokeWidth="4"
+        android:strokeColor="#38BDF8"
+        android:strokeAlpha="0.55" />
+    <!-- Secondary speed arc -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M31,34A28,28 0 0,1 79,42"
+        android:strokeWidth="3.5"
+        android:strokeColor="#60A5FA"
+        android:strokeLineCap="round" />
+    <!-- Stylized Skydive AI Cursor -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,32L76,50C78.2,51 77.9,54.2 75.5,54.9L57.5,60L52.4,78C51.7,80.4 48.5,80.7 47.5,78.5L29.5,38.5C28.3,35.8 31.1,33.1 33.7,34.2L36,32Z" />
+    <!-- Electric blue cursor core spark -->
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M51,48A5,5 0 1,1 50.99,48Z" />
+</vector>

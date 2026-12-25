@@ -1,0 +1,191 @@
+package com.skydive.assistant.data
+
+import android.graphics.Rect
+
+enum class ActionSpeed(
+    val label: String,
+    val description: String,
+    val moveDurationMs: Long,
+    val preClickPauseMs: Long,
+    val postActionDelayMs: Long,
+    val swipeDurationMs: Long
+) {
+    DELIBERATE(
+        label = "Deliberate",
+        description = "Easy to follow & steer",
+        moveDurationMs = 780L,
+        preClickPauseMs = 260L,
+        postActionDelayMs = 620L,
+        swipeDurationMs = 560L
+    ),
+    BALANCED(
+        label = "Balanced",
+        description = "Default Skydive pace",
+        moveDurationMs = 380L,
+        preClickPauseMs = 110L,
+        postActionDelayMs = 320L,
+        swipeDurationMs = 320L
+    ),
+    FAST(
+        label = "Fast",
+        description = "Speed of thought",
+        moveDurationMs = 150L,
+        preClickPauseMs = 40L,
+        postActionDelayMs = 150L,
+        swipeDurationMs = 190L
+    )
+}
+
+enum class ExecutionMode(val label: String, val shortLabel: String, val description: String) {
+    DO_IT("Act for me", "Act", "Skydive moves its cursor, clicks, scrolls, and types."),
+    GUIDE_ME("Guide & annotate", "Guide", "Circles, arrows, and callout notes instead of clicking."),
+    HYBRID("Smart hybrid", "Smart", "Asks or guides on ambiguous steps, acts on clear ones.")
+}
+
+enum class AiProvider(val label: String, val defaultBaseUrl: String, val defaultModel: String) {
+    OPENAI("OpenAI", "https://api.openai.com/v1", "gpt-4.1-mini"),
+    GEMINI("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
+    ANTHROPIC_COMPAT("OpenRouter / Custom", "https://openrouter.ai/api/v1", "openai/gpt-4.1-mini"),
+    LOCAL_OLLAMA("Local Ollama", "http://10.0.2.2:11434/v1", "llama3.2-vision")
+}
+
+enum class AgentStatus(val label: String) {
+    IDLE("Ready"),
+    LISTENING("Listening"),
+    THINKING("Thinking"),
+    ACTING("Acting"),
+    GUIDING("Guiding"),
+    CONFIRMING("Needs review"),
+    PAUSED_BY_USER("You took over"),
+    ERROR("Issue")
+}
+
+data class ScreenNode(
+    val id: Int,
+    val label: String,
+    val className: String,
+    val viewId: String,
+    val bounds: Rect,
+    val clickable: Boolean,
+    val editable: Boolean,
+    val scrollable: Boolean,
+    val checkable: Boolean,
+    val checked: Boolean
+) {
+    val centerX: Float get() = bounds.exactCenterX()
+    val centerY: Float get() = bounds.exactCenterY()
+
+    fun shortType(): String {
+        val simple = className.substringAfterLast('.')
+        return when {
+            editable -> "Input"
+            checkable -> if (checked) "Switch(ON)" else "Switch(OFF)"
+            clickable -> "Button"
+            scrollable -> "List"
+            else -> simple.ifBlank { "View" }
+        }
+    }
+}
+
+sealed class AnnotationShape {
+    data class Circle(val cx: Float, val cy: Float, val radius: Float) : AnnotationShape()
+    data class Box(val rect: Rect) : AnnotationShape()
+    data class Arrow(val startX: Float, val startY: Float, val endX: Float, val endY: Float) : AnnotationShape()
+}
+
+data class AnnotationItem(
+    val id: String,
+    val shape: AnnotationShape,
+    val note: String? = null,
+    val accentColor: Int,
+    val anchorX: Float,
+    val anchorY: Float,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class SafetyPrompt(
+    val id: String,
+    val title: String,
+    val reason: String,
+    val actionSummary: String,
+    val countdownSeconds: Int = 6,
+    val x: Float = -1f,
+    val y: Float = -1f
+)
+
+data class ActivityEntry(
+    val id: Long,
+    val role: String, // "user", "agent", "action", "safety"
+    val text: String,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class SkydiveSettings(
+    val actionSpeed: ActionSpeed = ActionSpeed.BALANCED,
+    val executionMode: ExecutionMode = ExecutionMode.DO_IT,
+    val confirmSensitive: Boolean = true,
+    val speakReplies: Boolean = false,
+    val useVisionWhenAvailable: Boolean = true,
+    val continuousListening: Boolean = false,
+    val customInstructions: String = "Ask before sending messages or deleting files. Keep replies short and clear.",
+    val overlayBgColor: Int = 0xEB0F172A.toInt(),
+    val overlayTextColor: Int = 0xFFF8FAFC.toInt(),
+    val cursorColor: Int = 0xFF38BDF8.toInt(),
+    val cursorScale: Float = 1.0f,
+    val alwaysShowCursor: Boolean = true,
+    val provider: AiProvider = AiProvider.OPENAI,
+    val apiKey: String = "",
+    val baseUrl: String = AiProvider.OPENAI.defaultBaseUrl,
+    val modelName: String = AiProvider.OPENAI.defaultModel,
+    val keepLocalTranscript: Boolean = true
+)
+
+sealed class AgentAction {
+    data class Tap(val x: Float, val y: Float, val label: String = "") : AgentAction()
+    data class LongPress(val x: Float, val y: Float, val label: String = "") : AgentAction()
+    data class Swipe(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val label: String = "") : AgentAction()
+    data class TypeText(val text: String, val x: Float = -1f, val y: Float = -1f, val submit: Boolean = false) : AgentAction()
+    data class GlobalNav(val kind: String) : AgentAction() // back, home, recents, notifications
+    data class OpenApp(val query: String) : AgentAction()
+    data class OpenSettings(val section: String) : AgentAction()
+    data class AnnotateCircle(val x: Float, val y: Float, val radius: Float, val note: String?) : AgentAction()
+    data class AnnotateBox(val left: Float, val top: Float, val right: Float, val bottom: Float, val note: String?) : AgentAction()
+    data class AnnotateArrow(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val note: String?) : AgentAction()
+    data class AnnotateNote(val x: Float, val y: Float, val note: String) : AgentAction()
+    data object ClearAnnotations : AgentAction()
+    data class Speak(val message: String) : AgentAction()
+    data class Wait(val ms: Long) : AgentAction()
+    data class Done(val summary: String) : AgentAction()
+}
+
+data class AgentStepPlan(
+    val thought: String,
+    val reply: String? = null,
+    val actions: List<AgentAction>,
+    val isSensitive: Boolean = false,
+    val sensitiveReason: String = "",
+    val finished: Boolean = false
+)
+
+data class SessionUiState(
+    val isOverlayActive: Boolean = false,
+    val isAccessibilityConnected: Boolean = false,
+    val isMediaProjectionReady: Boolean = false,
+    val isMinimized: Boolean = false,
+    val isListening: Boolean = false,
+    val voiceAmplitude: Float = 0f,
+    val partialTranscript: String = "",
+    val status: AgentStatus = AgentStatus.IDLE,
+    val statusDetail: String = "Tap mic or type to steer your phone",
+    val latestReply: String = "",
+    val activeTask: String = "",
+    val pendingSafetyPrompt: SafetyPrompt? = null,
+    val annotationCount: Int = 0,
+    val stepsExecuted: Int = 0,
+    val averageLatencyMs: Long = 0L,
+    val playgroundDarkMode: Boolean = true,
+    val playgroundChartType: String = "Line",
+    val playgroundLegendPosition: String = "Top",
+    val playgroundNotificationBanner: String? = null,
+    val activities: List<ActivityEntry> = emptyList()
+)

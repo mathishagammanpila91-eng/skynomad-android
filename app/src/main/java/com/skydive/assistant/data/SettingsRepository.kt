@@ -1,0 +1,76 @@
+package com.skydive.assistant.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+class SettingsRepository(context: Context) {
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("skydive_settings_v1", Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(load())
+    val settings: StateFlow<SkydiveSettings> = _settings.asStateFlow()
+
+    private fun load(): SkydiveSettings {
+        val speedName = prefs.getString("action_speed", ActionSpeed.BALANCED.name)
+        val modeName = prefs.getString("execution_mode", ExecutionMode.DO_IT.name)
+        val providerName = prefs.getString("provider", AiProvider.OPENAI.name)
+        val provider = runCatching { AiProvider.valueOf(providerName!!) }.getOrDefault(AiProvider.OPENAI)
+
+        return SkydiveSettings(
+            actionSpeed = runCatching { ActionSpeed.valueOf(speedName!!) }.getOrDefault(ActionSpeed.BALANCED),
+            executionMode = runCatching { ExecutionMode.valueOf(modeName!!) }.getOrDefault(ExecutionMode.DO_IT),
+            confirmSensitive = prefs.getBoolean("confirm_sensitive", true),
+            speakReplies = prefs.getBoolean("speak_replies", false),
+            useVisionWhenAvailable = prefs.getBoolean("use_vision", true),
+            continuousListening = prefs.getBoolean("continuous_listening", false),
+            customInstructions = prefs.getString(
+                "custom_instructions",
+                "Ask before sending messages or deleting files. Keep replies short and clear."
+            ) ?: "",
+            overlayBgColor = prefs.getInt("overlay_bg_color", 0xEB0F172A.toInt()),
+            overlayTextColor = prefs.getInt("overlay_text_color", 0xFFF8FAFC.toInt()),
+            cursorColor = prefs.getInt("cursor_color", 0xFF38BDF8.toInt()),
+            cursorScale = prefs.getFloat("cursor_scale", 1.0f).coerceIn(0.7f, 1.6f),
+            alwaysShowCursor = prefs.getBoolean("always_show_cursor", true),
+            provider = provider,
+            apiKey = prefs.getString("api_key", "") ?: "",
+            baseUrl = prefs.getString("base_url", provider.defaultBaseUrl) ?: provider.defaultBaseUrl,
+            modelName = prefs.getString("model_name", provider.defaultModel) ?: provider.defaultModel,
+            keepLocalTranscript = prefs.getBoolean("keep_transcript", true)
+        )
+    }
+
+    fun update(transform: (SkydiveSettings) -> SkydiveSettings) {
+        val next = transform(_settings.value)
+        _settings.value = next
+        prefs.edit()
+            .putString("action_speed", next.actionSpeed.name)
+            .putString("execution_mode", next.executionMode.name)
+            .putBoolean("confirm_sensitive", next.confirmSensitive)
+            .putBoolean("speak_replies", next.speakReplies)
+            .putBoolean("use_vision", next.useVisionWhenAvailable)
+            .putBoolean("continuous_listening", next.continuousListening)
+            .putString("custom_instructions", next.customInstructions)
+            .putInt("overlay_bg_color", next.overlayBgColor)
+            .putInt("overlay_text_color", next.overlayTextColor)
+            .putInt("cursor_color", next.cursorColor)
+            .putFloat("cursor_scale", next.cursorScale)
+            .putBoolean("always_show_cursor", next.alwaysShowCursor)
+            .putString("provider", next.provider.name)
+            .putString("api_key", next.apiKey)
+            .putString("base_url", next.baseUrl)
+            .putString("model_name", next.modelName)
+            .putBoolean("keep_transcript", next.keepLocalTranscript)
+            .apply()
+    }
+
+    fun resetMemory() {
+        prefs.edit().remove("custom_instructions").apply()
+        _settings.value = _settings.value.copy(
+            customInstructions = "Ask before sending messages or deleting files. Keep replies short and clear."
+        )
+    }
+}

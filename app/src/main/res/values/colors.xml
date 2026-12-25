@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="skydive_blue">#2563EB</color>
+    <color name="skydive_cyan">#38BDF8</color>
+    <color name="skydive_dark">#0B0F19</color>
+    <color name="skydive_surface">#111827</color>
+    <color name="skydive_amber">#F59E0B</color>
+    <color name="skydive_green">#10B981</color>
+    <color name="skydive_red">#EF4444</color>
+    <color name="ic_launcher_background">#0A1020</color>
+</resources>

@@ -1,0 +1,3 @@
+-keep class com.skydive.assistant.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
