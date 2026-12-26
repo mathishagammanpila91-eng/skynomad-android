@@ -124,6 +124,9 @@ class SkydiveAgentEngine(
             }
         }
 
+        // A late "yes" or "no" with nothing waiting for it is not a task.
+        if (fromVoice && CommandParser.yesNo(clean) != null && clean.split(' ').size <= 2) return
+
         if (settingsRepository.settings.value.keepLocalTranscript) {
             sessionManager.log("user", clean)
         }
@@ -209,16 +212,18 @@ class SkydiveAgentEngine(
         finishIdle("Ready")
     }
 
-    fun approveSafetyPrompt() {
-        safetyGate?.complete(true)
-        safetyGate = null
-        sessionManager.updateState { it.copy(pendingSafetyPrompt = null, status = AgentStatus.ACTING) }
-    }
+    fun approveSafetyPrompt() = answerSafetyPrompt(true)
 
-    fun cancelSafetyPrompt() {
-        safetyGate?.complete(false)
+    fun cancelSafetyPrompt() = answerSafetyPrompt(false)
+
+    private fun answerSafetyPrompt(approved: Boolean) {
+        val gate = safetyGate ?: return
+        // Order matters: completing the gate can run the rest of the task right here.
         safetyGate = null
-        sessionManager.updateState { it.copy(pendingSafetyPrompt = null) }
+        sessionManager.updateState {
+            it.copy(pendingSafetyPrompt = null, status = if (approved) AgentStatus.ACTING else it.status)
+        }
+        gate.complete(approved)
     }
 
     fun resumeAfterTakeover() {
@@ -669,6 +674,22 @@ class SkydiveAgentEngine(
         SkydiveAccessibilityService.instance?.performTap(node.centerX, node.centerY)
     }
 
+    /**
+     * Taps [target] until [result] shows up. An opening animation can move the target away from the first tap.
+     * Only for taps that are harmless to repeat: never use it for Send.
+     */
+    private suspend fun tapUntil(
+        label: String, speed: ActionSpeed,
+        target: (List<ScreenNode>) -> ScreenNode?, result: (List<ScreenNode>) -> ScreenNode?
+    ): ScreenNode? {
+        repeat(3) {
+            val node = waitFor(2_000L, target) ?: return waitFor(3_000L, result)
+            tapNode(node, label, speed)
+            waitFor(3_000L, result)?.let { return it }
+        }
+        return null
+    }
+
     /** Opens an app on its first screen, not wherever it was left. */
     private fun launchFresh(app: String) {
         val intent = localRouter.resolveLaunchIntent(app) ?: throw StepFailed("$app isn't installed.", tryAi = false)
@@ -696,28 +717,22 @@ class SkydiveAgentEngine(
             // ponytail: falls back to any matching short text if WhatsApp renames its ids; the header check below still guards it.
             return named.ifEmpty { nodes.filter { !it.editable && it.label.length <= 40 } }
         }
-        var wanted = contact
-        waitFor(4_000L) { n -> CommandParser.pickContact(rows(n).map { it.label }, wanted).takeIf { it.isNotEmpty() } }
+        waitFor(4_000L) { n -> CommandParser.pickContact(rows(n).map { it.label }, contact).takeIf { it.isNotEmpty() } }
             ?: throw StepFailed("I couldn't find $contact in WhatsApp.", tryAi = false)
         waitForSettledScreen()
-        var matches = CommandParser.pickContact(rows(a11y.snapshotScreenNodes()).map { it.label }, wanted)
+        var matches = CommandParser.pickContact(rows(a11y.snapshotScreenNodes()).map { it.label }, contact)
         if (matches.size > 1) {
             val answer = askUser("I found ${matches.take(4).joinToString(", ")}. Which one?")
             matches = CommandParser.pickContact(matches, answer).ifEmpty { CommandParser.pickContact(matches, "$contact $answer") }
         }
         val name = matches.singleOrNull() ?: throw StepFailed("I'm not sure which $contact you mean, so I didn't send anything.", tryAi = false)
-        wanted = name
-        val row = waitFor(2_000L) { n -> rows(n).firstOrNull { it.label == name } }
-            ?: throw StepFailed("I lost sight of $name's chat, so I didn't send anything.", tryAi = false)
-        tapNode(row, name, speed)
-
         // The chat is open only if its header shows the name and there is a message box.
         val (_, screenH) = overlayController.getDisplaySize()
         fun messageBox(nodes: List<ScreenNode>): ScreenNode? {
             val header = nodes.any { it.label == name && !it.editable && (it.viewId.contains("conversation_contact") || it.centerY < screenH * 0.14f) }
             return if (header) nodes.lastOrNull { it.editable && !it.viewId.contains("search") } else null
         }
-        waitFor(5_000L) { messageBox(it) } ?: throw StepFailed("I couldn't open $name's chat, so I didn't send anything.", tryAi = false)
+        tapUntil(name, speed, { n -> rows(n).firstOrNull { it.label == name } }) { messageBox(it) } ?: throw StepFailed("I couldn't open $name's chat, so I didn't send anything.", tryAi = false)
 
         if (settingsRepository.settings.value.confirmSensitive) {
             val ok = awaitSafetyApproval(
@@ -886,9 +901,8 @@ class SkydiveAgentEngine(
         waitFor(4_000L) { findSearchInput(it) ?: findSearchTriggerNode(it) }
         var inputNode = findSearchInput(a11y.snapshotScreenNodes())
         if (inputNode == null) {
-            findSearchTriggerNode(a11y.snapshotScreenNodes())?.let { trigger ->
-                tapNode(trigger, "Search", speed)
-                inputNode = waitFor(3_000L) { n -> findSearchInput(n) ?: n.firstOrNull { it.editable } }
+            inputNode = tapUntil("Search", speed, { findSearchTriggerNode(it) }) { n ->
+                findSearchInput(n) ?: n.firstOrNull { it.editable }
             }
         }
         val input = inputNode ?: throw StepFailed("I couldn't find a search box on this screen.")
