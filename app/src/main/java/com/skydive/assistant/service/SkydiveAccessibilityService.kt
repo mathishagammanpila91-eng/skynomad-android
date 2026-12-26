@@ -25,6 +25,9 @@ class SkydiveAccessibilityService : AccessibilityService() {
     @Volatile
     private var suppressTakeoverUntilMs: Long = 0L
 
+    @Volatile
+    private var lastAgentTap: Triple<Long, Int, Int>? = null
+
     var onUserTakeoverDetected: (() -> Unit)? = null
 
     override fun onServiceConnected() {
@@ -50,8 +53,17 @@ class SkydiveAccessibilityService : AccessibilityService() {
         if (type == AccessibilityEvent.TYPE_VIEW_CLICKED ||
             type == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START
         ) {
+            if (type == AccessibilityEvent.TYPE_VIEW_CLICKED && isEchoOfAgentTap(event, now)) return
             onUserTakeoverDetected?.invoke()
         }
+    }
+
+    /** Slow apps report the agent's own tap seconds later; that is not the user taking over. */
+    private fun isEchoOfAgentTap(event: AccessibilityEvent, now: Long): Boolean {
+        val (at, x, y) = lastAgentTap ?: return false
+        if (now - at > 5_000L) return false
+        val source = event.source ?: return true // the tapped view is already gone
+        return Rect().also { source.getBoundsInScreen(it) }.contains(x, y)
     }
 
     override fun onInterrupt() {
@@ -75,7 +87,7 @@ class SkydiveAccessibilityService : AccessibilityService() {
         suppressTakeoverUntilMs = System.currentTimeMillis() + durationMs + 550L
     }
 
-    fun snapshotScreenNodes(maxNodes: Int = 85): List<ScreenNode> {
+    fun snapshotScreenNodes(maxNodes: Int = 140): List<ScreenNode> {
         val out = ArrayList<ScreenNode>(maxNodes)
         val roots = ArrayList<AccessibilityNodeInfo>()
 
@@ -129,7 +141,7 @@ class SkydiveAccessibilityService : AccessibilityService() {
                 out.add(
                     ScreenNode(
                         id = nextId++,
-                        label = label.take(80),
+                        label = label.take(MAX_LABEL),
                         className = node.className?.toString().orEmpty(),
                         viewId = viewIdShort,
                         bounds = bounds,
@@ -161,6 +173,7 @@ class SkydiveAccessibilityService : AccessibilityService() {
 
     suspend fun performTap(x: Float, y: Float, durationMs: Long = 65L): Boolean {
         markAgentGestureWindow(durationMs)
+        lastAgentTap = Triple(System.currentTimeMillis(), x.toInt(), y.toInt())
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(40L, 1200L))
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
@@ -178,7 +191,11 @@ class SkydiveAccessibilityService : AccessibilityService() {
         return dispatchGestureAwait(gesture)
     }
 
-    private suspend fun dispatchGestureAwait(gesture: GestureDescription): Boolean {
+    private suspend fun dispatchGestureAwait(gesture: GestureDescription): Boolean =
+        // Our own floating bar must not swallow taps meant for the app under it.
+        SkydiveApp.instance.overlayController.withHudPassthrough { dispatchGestureRaw(gesture) }
+
+    private suspend fun dispatchGestureRaw(gesture: GestureDescription): Boolean {
         return suspendCancellableCoroutine { cont ->
             val ok = dispatchGesture(
                 gesture,
@@ -289,6 +306,8 @@ class SkydiveAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        const val MAX_LABEL = 200
+
         @Volatile
         var instance: SkydiveAccessibilityService? = null
             private set

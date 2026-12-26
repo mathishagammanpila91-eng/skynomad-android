@@ -132,6 +132,7 @@ class MainActivity : ComponentActivity() {
                                         notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     }
                                 },
+                                onRequestWriteSettings = { PermissionHelper.openWriteSettings(this@MainActivity) },
                                 onRequestVision = {
                                     val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                                     projectionLauncher.launch(mgr.createScreenCaptureIntent())

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +14,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
+import com.skydive.assistant.agent.CommandParser
 import com.skydive.assistant.data.AgentStatus
 import com.skydive.assistant.data.SessionManager
 import com.skydive.assistant.data.SettingsRepository
@@ -23,6 +25,8 @@ import java.util.UUID
  * Full-duplex-style continuous conversation controller:
  * - Tap the waveform/speak button once to enter Live Conversation Mode.
  * - Quietly re-arms listening on silence/no-match instead of failing or stopping.
+ * - Stays on while a task runs, so "stop" and corrections work mid-task.
+ * - Recovers from network/audio errors with a growing delay instead of ending the conversation.
  * - Pauses microphone while TTS is speaking, then automatically resumes listening on utterance completion.
  * - Tap again (or Stop) to exit conversation mode.
  */
@@ -35,12 +39,46 @@ class VoiceController(
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    @Volatile
     private var isSpeaking = false
 
     private var onFinalCallback: ((String) -> Unit)? = null
     private var conversationActive = false
-    private var busyRetryCount = 0
+    private var failureCount = 0
+    private var useDefaultLanguage = false
     private var rearmRunnable: Runnable? = null
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    /** Some recognizers silently die without any callback: start over if nothing is heard from them. */
+    private val listenWatchdog = Runnable {
+        stopInternal(resetStatus = false)
+        scheduleRearm(200L)
+    }
+
+    /** Some speech engines never report completion, which would keep the mic muted forever. */
+    private val speechWatchdog = Runnable { onSpeechFinished() }
+
+    private fun feedWatchdog() {
+        mainHandler.removeCallbacks(listenWatchdog)
+        mainHandler.postDelayed(listenWatchdog, 20_000L)
+    }
+
+    private fun onSpeechFinished() {
+        mainHandler.removeCallbacks(speechWatchdog)
+        isSpeaking = false
+        resumeConversationIfActive()
+    }
+
+    /** The mic now runs during tasks too, so it may only show its own status when nothing else is going on. */
+    private fun showVoiceStatus(detail: String) {
+        sessionManager.updateState {
+            when (it.status) {
+                AgentStatus.IDLE, AgentStatus.LISTENING, AgentStatus.ERROR ->
+                    it.copy(status = AgentStatus.LISTENING, statusDetail = detail)
+                else -> it
+            }
+        }
+    }
 
     init {
         mainHandler.post {
@@ -54,14 +92,12 @@ class VoiceController(
                             }
 
                             override fun onDone(utteranceId: String?) {
-                                isSpeaking = false
-                                mainHandler.post { resumeConversationIfActive() }
+                                mainHandler.post { onSpeechFinished() }
                             }
 
                             @Deprecated("Deprecated in Java")
                             override fun onError(utteranceId: String?) {
-                                isSpeaking = false
-                                mainHandler.post { resumeConversationIfActive() }
+                                mainHandler.post { onSpeechFinished() }
                             }
                         })
                         ttsReady = true
@@ -74,7 +110,9 @@ class VoiceController(
     fun isConversationActive(): Boolean = conversationActive
 
     fun toggleListening(onFinalResult: (String) -> Unit) {
-        if (conversationActive || sessionManager.state.value.isListening) {
+        if (conversationActive && !sessionManager.state.value.isListening && !isSpeaking && audioManager.isMusicActive) {
+            startListeningInternal() // held back because music is playing: a tap means "listen now"
+        } else if (conversationActive || sessionManager.state.value.isListening) {
             stopConversation()
         } else {
             startConversation(onFinalResult)
@@ -84,7 +122,7 @@ class VoiceController(
     fun startConversation(onFinalResult: (String) -> Unit) {
         onFinalCallback = onFinalResult
         conversationActive = true
-        busyRetryCount = 0
+        failureCount = 0
         sessionManager.updateState { it.copy(isConversationActive = true) }
         startListeningInternal()
     }
@@ -95,6 +133,7 @@ class VoiceController(
         rearmRunnable = null
         mainHandler.post {
             runCatching { tts?.stop() }
+            mainHandler.removeCallbacks(speechWatchdog)
             isSpeaking = false
             stopInternal(resetStatus = true)
             sessionManager.updateState {
@@ -106,10 +145,6 @@ class VoiceController(
     fun resumeConversationIfActive() {
         if (!conversationActive) return
         if (isSpeaking) return
-        val st = sessionManager.state.value.status
-        if (st == AgentStatus.ACTING || st == AgentStatus.THINKING || st == AgentStatus.CONFIRMING || st == AgentStatus.PAUSED_BY_USER) {
-            return
-        }
         if (sessionManager.state.value.isListening) return
         scheduleRearm(260L)
     }
@@ -117,7 +152,13 @@ class VoiceController(
     private fun scheduleRearm(delayMs: Long) {
         rearmRunnable?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable {
-            if (conversationActive && !isSpeaking) {
+            if (!conversationActive || isSpeaking) return@Runnable
+            val waitingForAnswer = sessionManager.state.value.status == AgentStatus.CONFIRMING
+            if (audioManager.isMusicActive && !waitingForAnswer) {
+                // Song lyrics must not become commands: check again shortly.
+                showVoiceStatus("Audio playing · tap waveform to talk")
+                scheduleRearm(1_000L)
+            } else {
                 startListeningInternal()
             }
         }
@@ -127,7 +168,7 @@ class VoiceController(
 
     private fun startListeningInternal() {
         mainHandler.post {
-            if (!conversationActive) return@post
+            if (!conversationActive || isSpeaking) return@post
 
             val hasMic = ContextCompat.checkSelfPermission(
                 context,
@@ -186,21 +227,16 @@ class VoiceController(
 
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
-                    busyRetryCount = 0
-                    sessionManager.updateState {
-                        it.copy(
-                            isListening = true,
-                            status = AgentStatus.LISTENING,
-                            statusDetail = "Listening… speak naturally",
-                            partialTranscript = ""
-                        )
-                    }
+                    if (recognizer !== sr) return
+                    feedWatchdog()
+                    sessionManager.updateState { it.copy(isListening = true, partialTranscript = "") }
+                    showVoiceStatus("Listening… speak naturally")
                 }
 
                 override fun onBeginningOfSpeech() {
-                    sessionManager.updateState {
-                        it.copy(statusDetail = "Hearing you…")
-                    }
+                    failureCount = 0
+                    feedWatchdog()
+                    showVoiceStatus("Hearing you…")
                 }
 
                 override fun onRmsChanged(rmsdB: Float) {
@@ -211,12 +247,12 @@ class VoiceController(
                 override fun onBufferReceived(buffer: ByteArray?) {}
 
                 override fun onEndOfSpeech() {
-                    sessionManager.updateState {
-                        it.copy(voiceAmplitude = 0.14f, statusDetail = "Processing speech…")
-                    }
+                    sessionManager.updateState { it.copy(voiceAmplitude = 0.14f) }
+                    showVoiceStatus("Processing speech…")
                 }
 
                 override fun onError(error: Int) {
+                    if (recognizer !== sr) return // late callback from a recognizer we already replaced
                     val partial = sessionManager.state.value.partialTranscript.trim()
                     stopInternal(resetStatus = false)
 
@@ -229,30 +265,38 @@ class VoiceController(
                         return
                     }
 
-                    // In continuous conversation mode, quietly re-arm on silence/no-match/busy
+                    // In continuous conversation mode only a missing permission or language ends listening.
                     if (conversationActive && settingsRepository.settings.value.continuousListening) {
+                        sessionManager.updateState { it.copy(voiceAmplitude = 0f, partialTranscript = "") }
                         when (error) {
                             SpeechRecognizer.ERROR_NO_MATCH,
                             SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                                sessionManager.updateState {
-                                    it.copy(
-                                        isListening = false,
-                                        voiceAmplitude = 0f,
-                                        partialTranscript = "",
-                                        status = AgentStatus.LISTENING,
-                                        statusDetail = "Listening…"
-                                    )
-                                }
+                                failureCount = 0
+                                showVoiceStatus("Listening…")
                                 scheduleRearm(220L)
                                 return
                             }
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                            SpeechRecognizer.ERROR_CLIENT -> {
-                                if (busyRetryCount < 5) {
-                                    busyRetryCount += 1
-                                    scheduleRearm(360L)
-                                    return
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> Unit
+                            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> if (!useDefaultLanguage) {
+                                useDefaultLanguage = true
+                                scheduleRearm(300L)
+                                return
+                            }
+                            else -> {
+                                val wait = CommandParser.micRetryDelayMs(failureCount++)
+                                if (failureCount > 1) {
+                                    showVoiceStatus(
+                                        when (error) {
+                                            SpeechRecognizer.ERROR_NETWORK,
+                                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "No connection for voice · retrying"
+                                            SpeechRecognizer.ERROR_AUDIO -> "Microphone in use · retrying"
+                                            else -> "Reconnecting voice…"
+                                        }
+                                    )
                                 }
+                                scheduleRearm(wait)
+                                return
                             }
                         }
                     }
@@ -275,7 +319,7 @@ class VoiceController(
                             isListening = false,
                             voiceAmplitude = 0f,
                             partialTranscript = "",
-                            status = AgentStatus.IDLE,
+                            status = if (it.status == AgentStatus.LISTENING) AgentStatus.IDLE else it.status,
                             statusDetail = "Tap waveform to speak",
                             latestReply = message
                         )
@@ -283,6 +327,8 @@ class VoiceController(
                 }
 
                 override fun onResults(results: Bundle?) {
+                    if (recognizer !== sr) return
+                    failureCount = 0
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()?.trim().orEmpty()
                     val fallbackPartial = sessionManager.state.value.partialTranscript.trim()
@@ -300,6 +346,8 @@ class VoiceController(
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
+                    if (recognizer !== sr) return
+                    feedWatchdog()
                     val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()?.trim().orEmpty()
                     if (partial.isNotEmpty()) {
@@ -315,12 +363,13 @@ class VoiceController(
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                if (!useDefaultLanguage) putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L) // long commands have pauses
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
             }
 
             recognizer = sr
+            feedWatchdog()
             runCatching {
                 sr.startListening(intent)
             }.onFailure { e ->
@@ -335,8 +384,11 @@ class VoiceController(
     }
 
     private fun stopInternal(resetStatus: Boolean) {
+        mainHandler.removeCallbacks(listenWatchdog)
         val sr = recognizer
         recognizer = null
+        // A listening flag left on here would block every later re-arm.
+        sessionManager.updateState { it.copy(isListening = false) }
         if (sr != null) {
             runCatching { sr.stopListening() }
             runCatching { sr.cancel() }
@@ -363,12 +415,13 @@ class VoiceController(
             // Mute recognizer while Skynomad is speaking so it doesn't hear itself
             stopInternal(resetStatus = false)
             isSpeaking = true
+            mainHandler.removeCallbacks(speechWatchdog)
+            mainHandler.postDelayed(speechWatchdog, 5_000L + message.length * 120L)
             val ok = runCatching {
                 tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "skynomad_${UUID.randomUUID()}")
             }.getOrNull()
             if (ok != TextToSpeech.SUCCESS) {
-                isSpeaking = false
-                resumeConversationIfActive()
+                onSpeechFinished()
             }
         }
     }

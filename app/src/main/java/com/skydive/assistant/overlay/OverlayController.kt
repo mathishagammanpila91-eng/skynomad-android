@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -351,6 +352,28 @@ class OverlayController(
             lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
         runCatching { wm.updateViewLayout(hud, lp) }
+    }
+
+    /** Call on the main thread. Lets touches pass through the floating bar while [block] runs. */
+    suspend fun <T> withHudPassthrough(block: suspend () -> T): T {
+        setHudTouchable(false)
+        try {
+            delay(60L) // let the window manager apply the change
+            return block()
+        } finally {
+            setHudTouchable(true)
+        }
+    }
+
+    private fun setHudTouchable(touchable: Boolean) {
+        val lp = hudParams ?: return
+        val hud = hudView ?: return
+        lp.flags = if (touchable) {
+            lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        } else {
+            lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        runCatching { windowManager?.updateViewLayout(hud, lp) }
     }
 
     fun moveCursor(x: Float, y: Float, durationMs: Long, label: String = "", onEnd: (() -> Unit)? = null) {

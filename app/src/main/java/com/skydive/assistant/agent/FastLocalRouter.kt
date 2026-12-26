@@ -29,8 +29,11 @@ class FastLocalRouter(private val context: Context) {
         if (raw.isEmpty()) return null
         val p = raw.lowercase()
 
-        // Conversational replies & screen reading
-        when {
+        // Messages, YouTube and level changes first: their text may contain words the rules below react to.
+        routeParsed(raw, mode)?.let { return it }
+
+        // Conversational replies & screen reading (short phrases only, so long commands are never hijacked)
+        if (isShort(p)) when {
             p == "hi" || p == "hello" || p == "hey" || p.startsWith("hey skynomad") || p.startsWith("hi skynomad") -> {
                 return AgentStepPlan(
                     thought = "Greeting user",
@@ -58,7 +61,7 @@ class FastLocalRouter(private val context: Context) {
             p.contains("what can you do") || p == "help" -> {
                 return AgentStepPlan(
                     thought = "Explaining capabilities",
-                    reply = "I can open apps with my cursor, search in WhatsApp, YouTube, or Chrome, scroll, type, and guide you on screen.",
+                    reply = "I can message people on WhatsApp, play songs on YouTube, change brightness and volume, open and search apps, scroll, type, and guide you on screen.",
                     actions = listOf(AgentAction.Done("Explained capabilities")),
                     finished = true
                 )
@@ -84,12 +87,14 @@ class FastLocalRouter(private val context: Context) {
         if (clauses.size > 1) {
             val combinedActions = ArrayList<AgentAction>()
             val summaries = ArrayList<String>()
-            for (clause in clauses) {
-                val sub = routeSingleClause(clause, nodes, screenW, screenH, mode, allowFuzzyNodeFallback = false)
-                if (sub != null) {
-                    sub.actions.filterNot { it is AgentAction.Done }.forEach { combinedActions.add(it) }
-                    summaries.add(sub.reply ?: clause)
-                }
+            for ((index, clause) in clauses.withIndex()) {
+                // Later clauses run on a screen we cannot see yet, so they get no elements to match against.
+                val visible = if (index == 0) nodes else emptyList()
+                val sub = routeSingleClause(clause, visible, screenW, screenH, mode, allowFuzzyNodeFallback = false)
+                    ?: tapLater(clause, index, mode)
+                    ?: return null // one clause not understood: the AI gets the whole command
+                sub.actions.filterNot { it is AgentAction.Done }.forEach { combinedActions.add(it) }
+                sub.reply?.let { summaries.add(it) }
             }
             if (combinedActions.isNotEmpty()) {
                 combinedActions.add(AgentAction.Done("Completed: $raw"))
@@ -103,6 +108,21 @@ class FastLocalRouter(private val context: Context) {
         }
 
         return routeSingleClause(raw, nodes, screenW, screenH, mode, allowFuzzyNodeFallback = true)
+    }
+
+    private fun isShort(p: String) = p.split(' ').size <= 6
+
+    private fun routeParsed(raw: String, mode: ExecutionMode): AgentStepPlan? {
+        val action = CommandParser.parse(raw) ?: return null
+        if (mode == ExecutionMode.GUIDE_ME && action !is AgentAction.SetLevel) return null // guide, don't act
+        return AgentStepPlan(thought = "Direct command", actions = listOf(action), finished = true)
+    }
+
+    private fun tapLater(clause: String, index: Int, mode: ExecutionMode): AgentStepPlan? {
+        if (index == 0 || mode == ExecutionMode.GUIDE_ME) return null
+        val label = Regex("""^(?:tap|click|press|select)\s+(?:on\s+)?(?:the\s+)?(.+)$""", RegexOption.IGNORE_CASE)
+            .find(clause)?.groupValues?.get(1) ?: return null
+        return AgentStepPlan(thought = "Tap $label", actions = listOf(AgentAction.TapLabel(label)), finished = true)
     }
 
     private fun stripPolitePrefixes(input: String): String {
@@ -129,7 +149,7 @@ class FastLocalRouter(private val context: Context) {
         val normalized = raw
             .replace(Regex(",?\\s+and\\s+then\\s+", RegexOption.IGNORE_CASE), " ||| ")
             .replace(Regex(",?\\s+then\\s+", RegexOption.IGNORE_CASE), " ||| ")
-            .replace(Regex("\\s+and\\s+(?=(?:search|find|look|type|write|open|go|tap|click|scroll|swipe|press|take|navigate|close|clear)\\b)", RegexOption.IGNORE_CASE), " ||| ")
+            .replace(Regex("\\s+and\\s+(?=(?:search|find|look|type|write|open|go|tap|click|scroll|swipe|press|take|navigate|close|clear|play|send|reduce|decrease|lower|increase|raise|set|turn|mute|dim|message)\\b)", RegexOption.IGNORE_CASE), " ||| ")
         return normalized.split("|||").map { it.trim() }.filter { it.isNotEmpty() }
     }
 
@@ -142,6 +162,8 @@ class FastLocalRouter(private val context: Context) {
         allowFuzzyNodeFallback: Boolean
     ): AgentStepPlan? {
         val p = raw.lowercase().trim(' ', '.', '!', '?')
+        val short = isShort(p)
+        routeParsed(raw, mode)?.let { return it }
         val guideOnly = mode == ExecutionMode.GUIDE_ME ||
             p.startsWith("where ") ||
             p.startsWith("show me") ||
@@ -153,8 +175,8 @@ class FastLocalRouter(private val context: Context) {
             p.startsWith("annotate ")
 
         // 1. Clear drawings/annotations
-        if (p == "clear" || p.contains("clear drawing") || p.contains("clear annotation") ||
-            p.contains("clear screen") || p.contains("remove circle") || p.contains("remove note")
+        if (short && (p == "clear" || p.contains("clear drawing") || p.contains("clear annotation") ||
+            p.contains("clear screen") || p.contains("remove circle") || p.contains("remove note"))
         ) {
             return AgentStepPlan(
                 thought = "Clearing all on-screen annotations",
@@ -165,7 +187,7 @@ class FastLocalRouter(private val context: Context) {
         }
 
         // 2. Demo mouse tour
-        if (p.contains("demo") || p.contains("cursor tour") || p.contains("test mouse") || p.contains("show cursor")) {
+        if (short && (Regex("\\bdemo\\b").containsMatchIn(p) || p.contains("cursor tour") || p.contains("test mouse") || p.contains("show cursor"))) {
             val cx = screenW * 0.5f
             val cy = screenH * 0.5f
             val r = min(screenW, screenH) * 0.14f
@@ -196,7 +218,7 @@ class FastLocalRouter(private val context: Context) {
             )
         }
 
-        when {
+        if (short) when {
             p == "go back" || p == "back" || p == "navigate back" || p == "take me back" -> {
                 return AgentStepPlan(
                     thought = "Global back navigation",
@@ -229,7 +251,7 @@ class FastLocalRouter(private val context: Context) {
                     finished = true
                 )
             }
-            p.contains("quick settings") -> {
+            p.contains("quick settings") || Regex("""\b(?:drop\s?down|control\s+(?:center|centre|panel)|status\s+bar)\b""").containsMatchIn(p) -> {
                 return AgentStepPlan(
                     thought = "Opening quick settings panel",
                     reply = "Opening Quick Settings.",
@@ -241,7 +263,7 @@ class FastLocalRouter(private val context: Context) {
 
         // 4. Scroll / swipe
         val cx = screenW * 0.5f
-        when {
+        if (short) when {
             p.contains("scroll down") || p.contains("swipe up") || p == "down" -> {
                 return AgentStepPlan(
                     thought = "Scrolling down",
@@ -289,6 +311,17 @@ class FastLocalRouter(private val context: Context) {
         }
 
         // 5. Search inside current app or website ("search for X", "search X", "look up X", "find conversation X")
+        // "search X in <app>" opens that app first; YouTube and WhatsApp messages were handled above
+        val inApp = Regex("""^(?:search\s+for|search|find|look\s+up)\s+(.+)\s+(?:on|in)\s+(?:the\s+)?(.+?)(?:\s+app)?$""", RegexOption.IGNORE_CASE).find(raw)
+        if (inApp != null && hasMatchingApp(inApp.groupValues[2])) {
+            val (_, what, app) = inApp.groupValues
+            return AgentStepPlan(
+                thought = "Searching $app for \"$what\"",
+                reply = "Searching $app for \"$what\"",
+                actions = listOf(AgentAction.OpenAppViaCursor(app), AgentAction.SearchInApp(query = what, submit = true)),
+                finished = true
+            )
+        }
         val searchQuery = extractSearchQuery(raw)
         if (searchQuery != null) {
             return AgentStepPlan(
@@ -371,7 +404,7 @@ class FastLocalRouter(private val context: Context) {
         }
 
         // 10. Match visible UI elements on screen (both Act and Guide mode!)
-        val targetQuery = extractTargetQuery(p) ?: if (allowFuzzyNodeFallback) p else null
+        val targetQuery = extractTargetQuery(p) ?: if (allowFuzzyNodeFallback && short) p else null
         if (targetQuery != null && nodes.isNotEmpty()) {
             val match = findBestNode(nodes, targetQuery)
             if (match != null) {
@@ -469,9 +502,8 @@ class FastLocalRouter(private val context: Context) {
             if (lbl == query) score += 100
             else if (lbl.contains(query)) score += 70
             else {
-                for (t in tokens) {
-                    if (lbl.contains(t)) score += 22
-                }
+                // Every word must match: one shared word ("to", "the") used to be enough to tap a random button.
+                if (tokens.isNotEmpty() && tokens.all { lbl.contains(it) }) score += 30
             }
             if (score > 0 && (n.clickable || n.checkable || n.editable)) score += 15
             if (score > bestScore) {

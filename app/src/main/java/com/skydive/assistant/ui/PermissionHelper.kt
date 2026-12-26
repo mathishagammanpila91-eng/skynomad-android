@@ -14,7 +14,8 @@ data class PermissionSnapshot(
     val overlayGranted: Boolean,
     val accessibilityGranted: Boolean,
     val micGranted: Boolean,
-    val notificationGranted: Boolean
+    val notificationGranted: Boolean,
+    val writeSettingsGranted: Boolean = false
 )
 
 object PermissionHelper {
@@ -25,7 +26,7 @@ object PermissionHelper {
         val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         } else true
-        return PermissionSnapshot(overlay, a11y, mic, notif)
+        return PermissionSnapshot(overlay, a11y, mic, notif, Settings.System.canWrite(context))
     }
 
     private fun isAccessibilityEnabledInSettings(context: Context): Boolean {
@@ -43,6 +44,13 @@ object PermissionHelper {
             Uri.parse("package:${context.packageName}")
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
+    }
+
+    fun openWriteSettings(context: Context) {
+        context.startActivity(
+            Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 
     fun openAccessibilitySettings(context: Context) {

@@ -84,6 +84,7 @@ fun HomeScreen(
     onRequestAccessibility: () -> Unit,
     onRequestMic: () -> Unit,
     onRequestNotifications: () -> Unit,
+    onRequestWriteSettings: () -> Unit,
     onRequestVision: () -> Unit,
     onRunPrompt: (String) -> Unit,
     onClearActivities: () -> Unit
@@ -142,6 +143,13 @@ fun HomeScreen(
                         onAction = onRequestNotifications
                     )
                     PermissionRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "Brightness control (Optional)",
+                        subtitle = "\"Reduce brightness\" by voice",
+                        granted = permissions.writeSettingsGranted,
+                        onAction = onRequestWriteSettings
+                    )
+                    PermissionRow(
                         icon = Icons.Rounded.RemoveRedEye,
                         title = "Live Screen Vision (Optional)",
                         subtitle = "Ephemeral frames for BYOK Vision AI models",
@@ -159,6 +167,7 @@ fun HomeScreen(
             Spacer(Modifier.height(8.dp))
             val quickPrompts = listOf(
                 "Open YouTube and search lo-fi",
+                "Reduce brightness",
                 "Go to WhatsApp",
                 "Demo cursor tour",
                 "Scroll down",

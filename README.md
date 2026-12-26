@@ -2,6 +2,16 @@
 
 An Android app recreating the **ChatGPT Skydive** real-time voice/text computer-use experience—complete with a draggable floating overlay HUD, animated AI mouse cursor, Teach/Guide screen annotations, mid-task steering, safety confirmations, and BYOK multimodal AI support.
 
+
+## New in 1.3
+
+- **Voice stays on** during tasks and recovers from network or microphone errors. Say "stop", "continue", or "actually, ..." at any time. Listening waits while music or video is playing: tap the waveform to talk.
+- **Long commands**: anything not fully understood locally goes to the AI (API key needed), up to 40 checked steps with retries.
+- **WhatsApp**: "Go to WhatsApp, open Kasun's chat and send hi". It asks which contact if unsure, and asks yes/no before sending.
+- **YouTube**: "Play Shape of You on YouTube", "Go to YouTube and search for ...".
+- **Brightness and volume**: "Reduce brightness", "Set ringtone volume to 50%". Brightness needs the *Modify system settings* permission.
+- **Signing**: releases use one permanent key. Keep the `.jks` file and its password backed up: without them no update can be installed over an existing copy.
+
 ## ChatGPT Skydive Research Summary (Dec 2026)
 
 OpenAI launched **Skydive** in the ChatGPT desktop app on **December 14, 2026** (macOS 26+) and **December 18, 2026** (Windows 10/11). Key traits studied and brought to Android:

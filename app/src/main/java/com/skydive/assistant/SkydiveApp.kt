@@ -40,7 +40,7 @@ class SkydiveApp : Application() {
         )
         overlayController.bindCallbacks(
             onSubmitPrompt = { prompt -> agentEngine.submitPrompt(prompt) },
-            onToggleMic = { voiceController.toggleListening { finalText -> agentEngine.submitPrompt(finalText) } },
+            onToggleMic = { voiceController.toggleListening { finalText -> agentEngine.submitPrompt(finalText, fromVoice = true) } },
             onStopTask = { agentEngine.stopCurrentTask(userInitiated = true) },
             onClearAnnotations = {
                 sessionManager.clearAnnotations()

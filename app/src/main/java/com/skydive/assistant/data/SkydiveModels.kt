@@ -138,9 +138,31 @@ data class SkydiveSettings(
     val baseUrl: String = AiProvider.OPENAI.defaultBaseUrl,
     val modelName: String = AiProvider.OPENAI.defaultModel,
     val keepLocalTranscript: Boolean = true
-)
+) {
+    /** A key is set, or the model runs locally and needs none. */
+    val aiReady: Boolean
+        get() = apiKey.isNotBlank() || listOf("127.0.0.1", "10.0.2.2", "localhost").any { it in baseUrl }
+}
+
+enum class LevelTarget(val label: String) {
+    BRIGHTNESS("Brightness"),
+    RINGTONE("Ringtone volume"),
+    NOTIFICATION("Notification volume"),
+    ALARM("Alarm volume"),
+    CALL("Call volume"),
+    MEDIA("Media volume")
+}
+
+sealed class LevelChange {
+    data class To(val percent: Int) : LevelChange()
+    data class By(val percent: Int) : LevelChange()
+}
 
 sealed class AgentAction {
+    data class SetLevel(val target: LevelTarget, val change: LevelChange) : AgentAction()
+    data class SendMessage(val contact: String, val text: String) : AgentAction() // WhatsApp
+    data class YouTube(val query: String, val play: Boolean) : AgentAction()
+    data class Ask(val question: String) : AgentAction()
     data class Tap(val x: Float, val y: Float, val label: String = "") : AgentAction()
     data class LongPress(val x: Float, val y: Float, val label: String = "") : AgentAction()
     data class Swipe(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val label: String = "") : AgentAction()

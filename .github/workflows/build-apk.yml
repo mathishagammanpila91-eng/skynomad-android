@@ -1,4 +1,4 @@
-name: Build Skydive APK
+name: Build Skynomad APK
 
 on:
   push:
@@ -26,13 +26,28 @@ jobs:
         with:
           gradle-version: "8.8"
 
-      - name: Build compact release APK
-        run: gradle assembleRelease --no-daemon
+      # Repository secrets: SKYNOMAD_KEYSTORE_B64 (base64 of the .jks) and SKYNOMAD_KEYSTORE_PASSWORD
+      - name: Set up release signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.SKYNOMAD_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.SKYNOMAD_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=skynomad\n' "$RUNNER_TEMP/release.jks" "$KEYSTORE_PASSWORD" > "$RUNNER_TEMP/signing.properties"
+            echo "SKYNOMAD_SIGNING=$RUNNER_TEMP/signing.properties" >> "$GITHUB_ENV"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            echo "::error::Release signing secrets are missing. A release signed with a throwaway key could not be updated later."
+            exit 1
+          fi
+
+      - name: Test and build compact release APK
+        run: gradle testDebugUnitTest assembleRelease --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Skydive-APK
+          name: Skynomad-APK
           path: app/build/outputs/apk/release/app-release.apk
 
       - name: Attach APK to GitHub Release (on tag push)
