@@ -24,6 +24,7 @@ import java.util.UUID
 /**
  * Full-duplex-style continuous conversation controller:
  * - Tap the waveform/speak button once to enter Live Conversation Mode.
+ * - Joins phrases split by a pause into one command, because many recognizers ignore the requested silence length.
  * - Quietly re-arms listening on silence/no-match instead of failing or stopping.
  * - Stays on while a task runs, so "stop" and corrections work mid-task.
  * - Recovers from network/audio errors with a growing delay instead of ending the conversation.
@@ -47,6 +48,43 @@ class VoiceController(
     private var failureCount = 0
     private var useDefaultLanguage = false
     private var rearmRunnable: Runnable? = null
+
+    /** Phrases of the current command so far, and the live text of the phrase being spoken now. */
+    private var heard = ""
+    private var livePartial = ""
+    private val submitHeard = Runnable {
+        val command = CommandParser.joinSpeech(heard, livePartial)
+        clearHeard()
+        stopInternal(resetStatus = false)
+        sessionManager.updateState { it.copy(voiceAmplitude = 0f, partialTranscript = "") }
+        if (command.isNotEmpty()) onFinalCallback?.invoke(command)
+    }
+
+    private fun clearHeard() {
+        mainHandler.removeCallbacks(submitHeard)
+        heard = ""
+        livePartial = ""
+    }
+
+    private fun submitAfter(delayMs: Long) {
+        mainHandler.removeCallbacks(submitHeard)
+        mainHandler.postDelayed(submitHeard, delayMs)
+    }
+
+    /** The recognizer ended a phrase. The user may only be pausing, so keep listening before acting on it. */
+    private fun onPhrase(text: String) {
+        val answering = sessionManager.state.value.status == AgentStatus.CONFIRMING
+        val stop = CommandParser.isStop(text)
+        heard = if (stop) text else CommandParser.joinSpeech(heard, text)
+        livePartial = ""
+        if (stop || (answering && CommandParser.yesNo(heard) != null)) {
+            submitAfter(0L)
+            return
+        }
+        sessionManager.updateState { it.copy(voiceAmplitude = 0f, partialTranscript = heard) }
+        submitAfter(CommandParser.pauseAllowanceMs(heard))
+        startListeningInternal()
+    }
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     /** Some recognizers silently die without any callback: start over if nothing is heard from them. */
@@ -132,6 +170,7 @@ class VoiceController(
         rearmRunnable?.let { mainHandler.removeCallbacks(it) }
         rearmRunnable = null
         mainHandler.post {
+            clearHeard()
             runCatching { tts?.stop() }
             mainHandler.removeCallbacks(speechWatchdog)
             isSpeaking = false
@@ -229,13 +268,15 @@ class VoiceController(
                 override fun onReadyForSpeech(params: Bundle?) {
                     if (recognizer !== sr) return
                     feedWatchdog()
-                    sessionManager.updateState { it.copy(isListening = true, partialTranscript = "") }
-                    showVoiceStatus("Listening… speak naturally")
+                    sessionManager.updateState { it.copy(isListening = true, partialTranscript = heard) }
+                    showVoiceStatus(if (heard.isEmpty()) "Listening… speak naturally" else "Go on, I'm listening…")
                 }
 
                 override fun onBeginningOfSpeech() {
+                    if (recognizer !== sr) return
                     failureCount = 0
                     feedWatchdog()
+                    if (heard.isNotEmpty()) submitAfter(STILL_SPEAKING_MS)
                     showVoiceStatus("Hearing you…")
                 }
 
@@ -253,21 +294,19 @@ class VoiceController(
 
                 override fun onError(error: Int) {
                     if (recognizer !== sr) return // late callback from a recognizer we already replaced
-                    val partial = sessionManager.state.value.partialTranscript.trim()
+                    val partial = livePartial
+                    livePartial = ""
                     stopInternal(resetStatus = false)
 
                     // If we already got a partial phrase before timeout/no-match, execute it!
                     if (partial.isNotEmpty() && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
-                        sessionManager.updateState {
-                            it.copy(isListening = false, voiceAmplitude = 0f, partialTranscript = "")
-                        }
-                        onFinalCallback?.invoke(partial)
+                        onPhrase(partial)
                         return
                     }
 
                     // In continuous conversation mode only a missing permission or language ends listening.
                     if (conversationActive && settingsRepository.settings.value.continuousListening) {
-                        sessionManager.updateState { it.copy(voiceAmplitude = 0f, partialTranscript = "") }
+                        sessionManager.updateState { it.copy(voiceAmplitude = 0f, partialTranscript = heard) }
                         when (error) {
                             SpeechRecognizer.ERROR_NO_MATCH,
                             SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
@@ -331,15 +370,12 @@ class VoiceController(
                     failureCount = 0
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()?.trim().orEmpty()
-                    val fallbackPartial = sessionManager.state.value.partialTranscript.trim()
-                    val finalCommand = text.ifEmpty { fallbackPartial }
+                    val phrase = text.ifEmpty { livePartial }
 
+                    livePartial = ""
                     stopInternal(resetStatus = false)
-                    sessionManager.updateState {
-                        it.copy(isListening = false, voiceAmplitude = 0f, partialTranscript = "")
-                    }
-                    if (finalCommand.isNotEmpty()) {
-                        onFinalCallback?.invoke(finalCommand)
+                    if (phrase.isNotEmpty()) {
+                        onPhrase(phrase)
                     } else if (conversationActive) {
                         scheduleRearm(240L)
                     }
@@ -351,7 +387,9 @@ class VoiceController(
                     val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()?.trim().orEmpty()
                     if (partial.isNotEmpty()) {
-                        sessionManager.updateState { it.copy(partialTranscript = partial) }
+                        livePartial = partial
+                        if (heard.isNotEmpty()) submitAfter(STILL_SPEAKING_MS)
+                        sessionManager.updateState { it.copy(partialTranscript = CommandParser.joinSpeech(heard, partial)) }
                     }
                 }
 
@@ -424,5 +462,10 @@ class VoiceController(
                 onSpeechFinished()
             }
         }
+    }
+
+    private companion object {
+        /** Safety net: if a phrase starts but the recognizer never finishes it, act on what was heard. */
+        const val STILL_SPEAKING_MS = 5_000L
     }
 }

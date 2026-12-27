@@ -36,6 +36,12 @@ class CommandParserTest {
         "play Shape of You on YouTube" to YouTube("Shape of You", true),
         "go to YouTube and search for Manike and play the first one" to YouTube("Manike", true),
         "search youtube for lo-fi beats" to YouTube("lo-fi beats", false),
+        "go to YouTube and search a video from Rihanna called Umbrella" to YouTube("Umbrella Rihanna", false),
+        "go and go into YouTube and search for a particular video by Rihanna called Diamonds" to YouTube("Diamonds Rihanna", false),
+        "open up YouTube and play a song by Rihanna" to YouTube("Rihanna", true),
+        "go to YouTube and search for a video called Umbrella by Rihanna please" to YouTube("Umbrella by Rihanna", false),
+        "on YouTube play Umbrella" to YouTube("Umbrella", true),
+        "go into YouTube and search for a particular video" to null,
         "go to YouTube and search for this song" to null,
         "open youtube and play Manike and reduce the volume" to null,
     )
@@ -63,6 +69,19 @@ class CommandParserTest {
         assertTrue(CommandParser.isCorrection("actually send it to Nimal")); assertFalse(CommandParser.isCorrection("nothing"))
         assertTrue(CommandParser.isResume("continue please"))
         assertFalse(CommandParser.looksLikeCommand("he said it was fine"))
+    }
+
+    @Test fun pauses() {
+        // One command, spoken with pauses, must survive as one command
+        var heard = ""
+        val waits = listOf("go to YouTube", "and search a video from Rihanna", "called", "Umbrella").map {
+            heard = CommandParser.joinSpeech(heard, it)
+            CommandParser.pauseAllowanceMs(heard)
+        }
+        assertEquals(listOf(2_500L, 1_200L, 4_000L, 1_200L), waits)
+        assertEquals(YouTube("Umbrella Rihanna", false), CommandParser.parse(heard))
+        assertEquals(1_200L, CommandParser.pauseAllowanceMs("scroll down"))
+        assertEquals(4_000L, CommandParser.pauseAllowanceMs("Go to YouTube and search for a video."))
     }
 
     @Test fun contacts() {

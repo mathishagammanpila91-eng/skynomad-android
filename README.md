@@ -3,6 +3,11 @@
 An Android app recreating the **ChatGPT Skydive** real-time voice/text computer-use experience—complete with a draggable floating overlay HUD, animated AI mouse cursor, Teach/Guide screen annotations, mid-task steering, safety confirmations, and BYOK multimodal AI support.
 
 
+## New in 1.3.1
+
+- **Pauses no longer cut you off**: phrases split by a pause are joined into one command. It waits longest when the sentence is clearly unfinished ("... a video called").
+- **Better YouTube searches**: "go into YouTube and search a video from Rihanna called Umbrella" searches for "Umbrella Rihanna".
+
 ## New in 1.3
 
 - **Voice stays on** during tasks and recovers from network or microphone errors. Say "stop", "continue", or "actually, ..." at any time. Listening waits while music or video is playing: tap the waveform to talk.

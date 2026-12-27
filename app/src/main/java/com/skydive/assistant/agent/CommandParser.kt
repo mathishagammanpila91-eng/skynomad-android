@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
 object CommandParser {
     private const val WA = """what'?s\s?app"""
     private const val YT = """you\s?tube"""
-    private const val OPEN = """(?:go\s+to|open|launch|start|switch\s+to)\s+(?:the\s+|my\s+)?"""
+    private const val OPEN = """(?:(?:go|come)\s+and\s+)?(?:go\s+(?:on\s+|in)?to|go\s+on|open(?:\s+up)?|launch|start|switch\s+to)\s+(?:the\s+|my\s+)?"""
     private const val JOIN = """\s*,?\s*(?:and\s+then\s+|then\s+|and\s+)?"""
     private const val SAYING = """(?:saying|that\s+says|which\s+says|says)\s*[:,]?\s*"""
     private const val ON_WA = """(?:\s+(?:on|in|via|through|using)\s+$WA)?"""
@@ -37,6 +37,10 @@ object CommandParser {
 
     private val ytOpenThen = rx("""^$OPEN$YT(?:\s+app)?$JOIN(search\s+for|search|find|look\s+up|play|put\s+on)\s+(.+)$""")
     private val ytSuffix = rx("""^(search\s+for|search|find|look\s+up|play|put\s+on)\s+(.+?)\s+(?:on|in)\s+$YT$""")
+    private val ytLead = rx("""^(?:on|in)\s+$YT\s*,?\s+(search\s+for|search|find|look\s+up|play|put\s+on)\s+(.+)$""")
+    private val ytThing = """(?:(?:the|this|an?|that)\s+)?(?:(?:particular|specific|music)\s+)?(?:song|video|music|track|clip)"""
+    // "a video from Rihanna called Umbrella": search for the title and the artist, not the sentence
+    private val ytByCalled = rx("""^$ytThing\s+(?:from|by|of)\s+(.+?)\s*,?\s+(?:called|named|titled)\s+(.+)$""")
     private val ytSearchFor = rx("""^(search)\s+$YT\s+for\s+(.+)$""")
 
     fun parse(input: String): AgentAction? {
@@ -71,7 +75,7 @@ object CommandParser {
     }
 
     private fun parseYouTube(raw: String): AgentAction.YouTube? {
-        val g = (ytOpenThen.find(raw) ?: ytSuffix.find(raw) ?: ytSearchFor.find(raw))?.groupValues ?: return null
+        val g = (ytOpenThen.find(raw) ?: ytSuffix.find(raw) ?: ytLead.find(raw) ?: ytSearchFor.find(raw))?.groupValues ?: return null
         var play = rx("""play|put\s+on""").matches(g[1])
         var q = g[2].trim()
         val playSuffix = rx("""\s+and\s+(?:then\s+)?play(?:\s+(?:it|that|the\s+first\s+(?:one|video|result|song)))?$""")
@@ -80,7 +84,10 @@ object CommandParser {
             q = q.replace(playSuffix, "")
         }
         val quoted = q.startsWith('"') && q.endsWith('"')
-        q = q.replace(rx("""^(?:the|this|a)\s+(?:particular\s+)?(?:song|video|music)\s+(?:called\s+|named\s+)?"""), "").trim(' ', '"')
+        q = q.replace(rx("""\s+(?:for\s+me|please)$"""), "")
+        val byCalled = ytByCalled.find(q)?.groupValues
+        q = if (byCalled != null) "${byCalled[2].trim(' ', '"')} ${byCalled[1]}"
+        else q.replace(rx("""^(?:$ytThing\s+(?:called|named|titled|from|by)\s+|(?:the|this|an?)\s+(?:particular\s+)?(?:song|video|music)\s+)"""), "").trim(' ', '"')
         if (q.isEmpty() || (!quoted && nextTask.containsMatchIn(q))) return null
         if (rx("""(?:(?:this|that|the|a|some|it)\s*)?(?:particular\s+)?(?:song|video|music|it|this|that)?""").matches(q)) return null
         return AgentAction.YouTube(q, play)
@@ -153,6 +160,20 @@ object CommandParser {
     fun isResume(s: String) = resume.matches(bare(s))
     fun isCorrection(s: String) = correction.matches(bare(s))
     fun looksLikeCommand(s: String) = command.matches(bare(s))
+
+    // ---- Pauses while speaking ----
+
+    private val unfinished = rx("""(?:^|.*\s)(?:and|then|to|into|for|from|by|of|in|on|with|the|a|an|my|called|named|titled|saying|says|search|find|play|open|send|type|write|message|video|song)""")
+    private val onlyOpens = rx("""^$OPEN\S+(?:\s+\S+)?$""")
+
+    fun joinSpeech(before: String, next: String) = "${before.trim()} ${next.trim()}".trim()
+
+    /** How long to wait for more speech: longest when the sentence clearly isn't finished. */
+    fun pauseAllowanceMs(heard: String): Long = when {
+        unfinished.matches(bare(heard)) -> 4_000L
+        onlyOpens.matches(bare(heard)) -> 2_500L // "go to YouTube" is usually followed by "and search ..."
+        else -> 1_200L
+    }
 
     // ---- Contact choice ----
 
