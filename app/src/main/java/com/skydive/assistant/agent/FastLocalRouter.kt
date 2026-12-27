@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.provider.Settings
 import com.skydive.assistant.data.AgentAction
 import com.skydive.assistant.data.AgentStepPlan
+import com.skydive.assistant.data.DrivesScreen
 import com.skydive.assistant.data.ExecutionMode
 import com.skydive.assistant.data.ScreenNode
 import kotlin.math.min
@@ -61,7 +62,7 @@ class FastLocalRouter(private val context: Context) {
             p.contains("what can you do") || p == "help" -> {
                 return AgentStepPlan(
                     thought = "Explaining capabilities",
-                    reply = "I can message people on WhatsApp, play songs on YouTube, change brightness and volume, open and search apps, scroll, type, and guide you on screen.",
+                    reply = "I can message and call people, set alarms, reminders and events, play and control music, make and edit Excel and PowerPoint files, read notifications, summarise or translate the screen, and open and search any app.",
                     actions = listOf(AgentAction.Done("Explained capabilities")),
                     finished = true
                 )
@@ -90,14 +91,19 @@ class FastLocalRouter(private val context: Context) {
             for ((index, clause) in clauses.withIndex()) {
                 // Later clauses run on a screen we cannot see yet, so they get no elements to match against.
                 val visible = if (index == 0) nodes else emptyList()
-                val sub = routeSingleClause(clause, visible, screenW, screenH, mode, allowFuzzyNodeFallback = false)
-                    ?: tapLater(clause, index, mode)
+                val sub = (if (index > 0) laterStep(clause, clauses[0], mode) else null)
+                    ?: routeSingleClause(clause, visible, screenW, screenH, mode, allowFuzzyNodeFallback = false)
+                    ?: (if (index > 0) switchPlan(clause, later = true, mode) else null)
                     ?: return null // one clause not understood: the AI gets the whole command
                 sub.actions.filterNot { it is AgentAction.Done }.forEach { combinedActions.add(it) }
                 sub.reply?.let { summaries.add(it) }
             }
             if (combinedActions.isNotEmpty()) {
                 combinedActions.add(AgentAction.Done("Completed: $raw"))
+                // "Open Settings and go to Battery" starts at the front page, not where Settings was left.
+                (combinedActions.firstOrNull() as? AgentAction.OpenAppViaCursor)?.let { first ->
+                    if (combinedActions.any { it is AgentAction.GoTo }) combinedActions[0] = AgentAction.OpenApp(first.query, fresh = true)
+                }
                 return AgentStepPlan(
                     thought = "Multi-step local execution (${clauses.size} steps)",
                     reply = summaries.joinToString(" → "),
@@ -114,21 +120,43 @@ class FastLocalRouter(private val context: Context) {
 
     private fun routeParsed(raw: String, mode: ExecutionMode): AgentStepPlan? {
         val action = CommandParser.parse(raw) ?: return null
-        if (mode == ExecutionMode.GUIDE_ME && action !is AgentAction.SetLevel) return null // guide, don't act
+        if (mode == ExecutionMode.GUIDE_ME && (action is DrivesScreen || action is AgentAction.YouTube)) return null // guide, don't act
         return AgentStepPlan(thought = "Direct command", actions = listOf(action), finished = true)
     }
 
-    private fun tapLater(clause: String, index: Int, mode: ExecutionMode): AgentStepPlan? {
-        if (index == 0 || mode == ExecutionMode.GUIDE_ME) return null
-        val label = Regex("""^(?:tap|click|press|select)\s+(?:on\s+)?(?:the\s+)?(.+)$""", RegexOption.IGNORE_CASE)
-            .find(clause)?.groupValues?.get(1) ?: return null
-        return AgentStepPlan(thought = "Tap $label", actions = listOf(AgentAction.TapLabel(label)), finished = true)
+    /** Steps after the first run on a screen that isn't open yet, so they are looked up when their turn comes. */
+    private fun laterStep(clause: String, first: String, mode: ExecutionMode): AgentStepPlan? {
+        if (mode == ExecutionMode.GUIDE_ME) return null
+        fun plan(a: AgentAction) = AgentStepPlan(thought = clause, actions = listOf(a), finished = true)
+        val (verb, _, name) = Regex("""^(tap|click|press|select|go\s+(?:in)?to|open|choose|navigate\s+to)\s+(on\s+)?(.+)$""", RegexOption.IGNORE_CASE).find(clause)?.destructured
+            ?: return null
+        val label = name.trim().replace(Regex("""^(?:the|my)\s+|\s+(?:page|section|menu|tab|settings|option|button)$""", RegexOption.IGNORE_CASE), "")
+        // "Open Chrome and open YouTube" means the app; inside Settings the same words name a page.
+        val opens = verb.lowercase().let { it == "open" || it.startsWith("go") || it.startsWith("nav") }
+        if (opens && !first.contains("settings", true) && hasMatchingApp(label)) return null
+        return if (Regex("""\S+\.[a-z]{2,}(/\S*)?""").matches(label)) null else plan(AgentAction.GoTo(label))
     }
 
-    private fun stripPolitePrefixes(input: String): String {
+    private val switchRx = Regex("""^(?:(?:turn|switch)\s+(on|off)\s+(?:the\s+|my\s+)?(.+)|(?:turn|switch)\s+(?:the\s+|my\s+)?(.+?)\s+(on|off)|(enable|disable)\s+(?:the\s+|my\s+)?(.+))$""", RegexOption.IGNORE_CASE)
+
+    /** "Turn on battery saver": the switch's own settings page, or [later] whatever page is open by then. */
+    private fun switchPlan(clause: String, later: Boolean, mode: ExecutionMode): AgentStepPlan? {
+        if (mode == ExecutionMode.GUIDE_ME) return null
+        val g = switchRx.find(clause.trim(' ', '.', '!'))?.groupValues ?: return null
+        val on = (g[1] + g[4]).equals("on", true) || g[5].equals("enable", true)
+        val what = (g[2] + g[3] + g[6]).trim().lowercase()
+        val known = SWITCHES.firstOrNull { (names, _) -> names.split('|').any { it == what.replace("-", "") } }
+        if (known == null && !later) return null
+        val actions = ArrayList<AgentAction>()
+        if (known != null) actions.add(AgentAction.OpenSettings(known.second))
+        actions.add(AgentAction.Toggle(known?.first ?: what, on))
+        return AgentStepPlan(thought = "Switch $what", reply = "Turning ${if (on) "on" else "off"} $what.", actions = actions, finished = true)
+    }
+
+    fun stripPolitePrefixes(input: String): String {
         var out = input
         val prefixes = listOf(
-            Regex("""^(?:hey|hi|ok|okay)\s+skynomad[,:\s]+""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:hey|hi|ok|okay)\s+sky\s?nomad[,:\s]+""", RegexOption.IGNORE_CASE),
             Regex("""^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|i\s+want\s+you\s+to\s+|just\s+)""", RegexOption.IGNORE_CASE)
         )
         var changed = true
@@ -147,9 +175,11 @@ class FastLocalRouter(private val context: Context) {
 
     private fun splitCompoundClauses(raw: String): List<String> {
         val normalized = raw
+            // "Open Settings, go to Battery, turn on battery saver"
+            .replace(Regex("\\s*,\\s*(?:and\\s+)?(?=(?:$VERBS)\\b)", RegexOption.IGNORE_CASE), " ||| ")
             .replace(Regex(",?\\s+and\\s+then\\s+", RegexOption.IGNORE_CASE), " ||| ")
             .replace(Regex(",?\\s+then\\s+", RegexOption.IGNORE_CASE), " ||| ")
-            .replace(Regex("\\s+and\\s+(?=(?:search|find|look|type|write|open|go|tap|click|scroll|swipe|press|take|navigate|close|clear|play|send|reduce|decrease|lower|increase|raise|set|turn|mute|dim|message)\\b)", RegexOption.IGNORE_CASE), " ||| ")
+            .replace(Regex("\\s+and\\s+(?=(?:$VERBS)\\b)", RegexOption.IGNORE_CASE), " ||| ")
         return normalized.split("|||").map { it.trim() }.filter { it.isNotEmpty() }
     }
 
@@ -164,6 +194,7 @@ class FastLocalRouter(private val context: Context) {
         val p = raw.lowercase().trim(' ', '.', '!', '?')
         val short = isShort(p)
         routeParsed(raw, mode)?.let { return it }
+        switchPlan(raw, later = false, mode)?.let { return it }
         val guideOnly = mode == ExecutionMode.GUIDE_ME ||
             p.startsWith("where ") ||
             p.startsWith("show me") ||
@@ -491,6 +522,8 @@ class FastLocalRouter(private val context: Context) {
     }
 
     private fun findBestNode(nodes: List<ScreenNode>, query: String): ScreenNode? {
+        // Whole words for short queries, word beginnings for longer ones: "no" must not find "Skynomad".
+        fun inLabel(label: String, q: String) = Regex("\\b${Regex.escape(q)}" + if (q.length < 4) "\\b" else "").containsMatchIn(label)
         val tokens = query.split(' ').filter { it.length >= 2 }
         var best: ScreenNode? = null
         var bestScore = 0
@@ -500,10 +533,10 @@ class FastLocalRouter(private val context: Context) {
             if (lbl.isBlank()) continue
             var score = 0
             if (lbl == query) score += 100
-            else if (lbl.contains(query)) score += 70
+            else if (inLabel(lbl, query)) score += 70
             else {
                 // Every word must match: one shared word ("to", "the") used to be enough to tap a random button.
-                if (tokens.isNotEmpty() && tokens.all { lbl.contains(it) }) score += 30
+                if (tokens.isNotEmpty() && tokens.all { inLabel(lbl, it) }) score += 30
             }
             if (score > 0 && (n.clickable || n.checkable || n.editable)) score += 15
             if (score > bestScore) {
@@ -525,6 +558,8 @@ class FastLocalRouter(private val context: Context) {
         val match = apps.firstOrNull {
             it.loadLabel(pm).toString().lowercase() == q
         } ?: apps.firstOrNull {
+            it.loadLabel(pm).toString().lowercase().replace(" ", "") == q.replace(" ", "")
+        } ?: apps.firstOrNull {
             it.loadLabel(pm).toString().lowercase().contains(q)
         } ?: return null
         return pm.getLaunchIntentForPackage(match.activityInfo.packageName)
@@ -545,4 +580,20 @@ class FastLocalRouter(private val context: Context) {
     }
 
     private fun hasMatchingApp(query: String): Boolean = resolveLaunchIntent(query) != null
+
+    private companion object {
+        const val VERBS = "search|find|look|type|write|open|go|tap|click|scroll|swipe|press|take|navigate|close|clear|play|send|reduce|decrease|" +
+            "lower|increase|raise|set|turn|switch|mute|dim|message|select|choose|pause|remind|call|tell|create|add|start|enable|disable|text|email|read|translate|summari[sz]e|skip"
+
+        /** Names people use (matched without "-"), which are also the labels looked for on that settings page. */
+        val SWITCHES = listOf(
+            "wifi|wi fi|internet" to Settings.ACTION_WIFI_SETTINGS,
+            "bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS,
+            "battery saver|power saving|power saving mode|power saver|low power mode" to Settings.ACTION_BATTERY_SAVER_SETTINGS,
+            "location|gps|location services" to Settings.ACTION_LOCATION_SOURCE_SETTINGS,
+            "airplane mode|aeroplane mode|flight mode" to Settings.ACTION_AIRPLANE_MODE_SETTINGS,
+            "dark mode|dark theme" to Settings.ACTION_DISPLAY_SETTINGS,
+            "nfc" to Settings.ACTION_NFC_SETTINGS
+        )
+    }
 }

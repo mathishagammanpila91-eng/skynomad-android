@@ -40,6 +40,7 @@ object SafetyGuard {
             is AgentAction.Tap -> "${action.label} ${labelAt(nodes, action.x, action.y)}"
             is AgentAction.LongPress -> "${action.label} ${labelAt(nodes, action.x, action.y)}"
             is AgentAction.TapLabel -> action.query
+            is AgentAction.GoTo -> action.label
             is AgentAction.TypeText -> {
                 val field = nodes.firstOrNull { it.editable && it.bounds.contains(action.x.toInt(), action.y.toInt()) }
                     ?: nodes.singleOrNull { it.editable }
@@ -85,6 +86,8 @@ object SafetyGuard {
         is AgentAction.LongPress -> "Long press \"${action.label}\""
         is AgentAction.TypeText -> "Type \"${action.text}\"${if (action.submit) " and submit" else ""}"
         is AgentAction.Swipe -> "Swipe ${action.label}".trim()
+        is AgentAction.GoTo -> "Open \"${action.label}\""
+        is AgentAction.Toggle -> "Turn ${if (action.on) "on" else "off"} ${action.label.substringBefore('|')}"
         is AgentAction.OpenApp -> "Open app \"${action.query}\""
         else -> "Execute action"
     }

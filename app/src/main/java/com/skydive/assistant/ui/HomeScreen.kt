@@ -25,6 +25,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.MarkEmailUnread
+import androidx.compose.material.icons.rounded.Photo
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -85,6 +90,11 @@ fun HomeScreen(
     onRequestMic: () -> Unit,
     onRequestNotifications: () -> Unit,
     onRequestWriteSettings: () -> Unit,
+    onRequestNotificationReading: () -> Unit,
+    onRequestPeople: () -> Unit,
+    onRequestPhotos: () -> Unit,
+    onRequestFiles: () -> Unit,
+    onRequestDnd: () -> Unit,
     onRequestVision: () -> Unit,
     onRunPrompt: (String) -> Unit,
     onClearActivities: () -> Unit
@@ -150,6 +160,41 @@ fun HomeScreen(
                         onAction = onRequestWriteSettings
                     )
                     PermissionRow(
+                        icon = Icons.Rounded.MarkEmailUnread,
+                        title = "Read notifications (Optional)",
+                        subtitle = "\"Read my notifications\", \"Reply to Kasun\"",
+                        granted = permissions.notificationReadingGranted,
+                        onAction = onRequestNotificationReading
+                    )
+                    PermissionRow(
+                        icon = Icons.Rounded.Contacts,
+                        title = "Contacts, calls & texts (Optional)",
+                        subtitle = "\"Call Amma\", \"Text Nimal\"",
+                        granted = permissions.contactsGranted && permissions.callsGranted && permissions.smsGranted,
+                        onAction = onRequestPeople
+                    )
+                    PermissionRow(
+                        icon = Icons.Rounded.Photo,
+                        title = "Photos (Optional)",
+                        subtitle = "\"Send my last photo to Kasun\"",
+                        granted = permissions.photosGranted,
+                        onAction = onRequestPhotos
+                    )
+                    PermissionRow(
+                        icon = Icons.Rounded.Folder,
+                        title = "Files (Optional)",
+                        subtitle = "Find files and edit your Excel & PowerPoint files",
+                        granted = permissions.filesGranted,
+                        onAction = onRequestFiles
+                    )
+                    PermissionRow(
+                        icon = Icons.Rounded.DoNotDisturbOn,
+                        title = "Do Not Disturb (Optional)",
+                        subtitle = "\"Turn on do not disturb\"",
+                        granted = permissions.dndGranted,
+                        onAction = onRequestDnd
+                    )
+                    PermissionRow(
                         icon = Icons.Rounded.RemoveRedEye,
                         title = "Live Screen Vision (Optional)",
                         subtitle = "Ephemeral frames for BYOK Vision AI models",
@@ -169,6 +214,9 @@ fun HomeScreen(
                 "Open YouTube and search lo-fi",
                 "Reduce brightness",
                 "Go to WhatsApp",
+                "Read my notifications",
+                "Create a presentation about healthy food",
+                "Check my setup",
                 "Demo cursor tour",
                 "Scroll down",
                 "Clear annotations"

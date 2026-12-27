@@ -3,6 +3,7 @@ package com.skydive.assistant.agent
 import com.skydive.assistant.data.AgentAction
 import com.skydive.assistant.data.LevelChange
 import com.skydive.assistant.data.LevelTarget
+import java.time.LocalDateTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -15,25 +16,9 @@ object CommandParser {
     private const val YT = """you\s?tube"""
     private const val OPEN = """(?:(?:go|come)\s+and\s+)?(?:go\s+(?:on\s+|in)?to|go\s+on|open(?:\s+up)?|launch|start|switch\s+to)\s+(?:the\s+|my\s+)?"""
     private const val JOIN = """\s*,?\s*(?:and\s+then\s+|then\s+|and\s+)?"""
-    private const val SAYING = """(?:saying|that\s+says|which\s+says|says)\s*[:,]?\s*"""
-    private const val ON_WA = """(?:\s+(?:on|in|via|through|using)\s+$WA)?"""
-    private const val WA_LEAD = """^(?:$OPEN$WA(?:\s+app)?$JOIN)?"""
-
     private fun rx(s: String) = Regex(s, RegexOption.IGNORE_CASE)
 
     private val nextTask = rx("""\bthen\b|\band\s+(?:also\s+)?(?:open|go|play|search|reduce|lower|increase|raise|set|turn|call|send|close|take|scroll|mute)\b""")
-
-    // Groups are always (contact, saying-marker?, text)
-    private val chatThenSend = rx(
-        """^$OPEN$WA(?:\s+app)?$JOIN(?:open|go\s+to|find|search\s+for|search|select|tap\s+on|tap)\s+(?:the\s+)?""" +
-            """(?:(?:chat|conversation)\s+(?:of|with|for)\s+)?(.+?)(?:'s)?(?:\s+(?:chat|conversation))?""" +
-            """\s*,?\s+(?:and\s+then|then|and)\s+(?:send|write|type|text|message|tell)(?:\s+(?:him|her|them))?\s+""" +
-            """(?:(?:a|the)\s+)?(?:message\s+|text\s+)?($SAYING)?(.+)$"""
-    )
-    private val sendMessageTo = rx("""$WA_LEAD(?:send|write)\s+(?:an?\s+)?(?:$WA\s+)?(?:message|text)\s+to\s+(.+?)$ON_WA\s+($SAYING)(.+)$""")
-    private val sendContactMessage = rx("""$WA_LEAD(?:send|write)\s+(.+?)\s+an?\s+(?:$WA\s+)?(?:message|text)$ON_WA\s+($SAYING)(.+)$""")
-    private val messageContact = rx("""$WA_LEAD(?:message|text)\s+(.+?)$ON_WA\s+($SAYING)(.+)$""")
-    private val sendTextTo = rx("""$WA_LEAD(?:send)\s+(.+)\s+to\s+(.+?)$ON_WA$""")
 
     private val ytOpenThen = rx("""^$OPEN$YT(?:\s+app)?$JOIN(search\s+for|search|find|look\s+up|play|put\s+on)\s+(.+)$""")
     private val ytSuffix = rx("""^(search\s+for|search|find|look\s+up|play|put\s+on)\s+(.+?)\s+(?:on|in)\s+$YT$""")
@@ -43,35 +28,164 @@ object CommandParser {
     private val ytByCalled = rx("""^$ytThing\s+(?:from|by|of)\s+(.+?)\s*,?\s+(?:called|named|titled)\s+(.+)$""")
     private val ytSearchFor = rx("""^(search)\s+$YT\s+for\s+(.+)$""")
 
-    fun parse(input: String): AgentAction? {
+    fun parse(input: String, now: LocalDateTime = LocalDateTime.now()): AgentAction? {
         val raw = input.replace(Regex("[“”]"), "\"").replace(Regex("[‘’]"), "'").trim().trimEnd('.', '!', '?').trim()
-        return parseLevel(raw) ?: parseMessage(raw) ?: parseYouTube(raw)
+        return SkillParser.parseFirst(raw, now) ?: parseLevel(raw) ?: parseWhatsApp(raw) ?: parseYouTube(raw) ?: SkillParser.parse(raw, now)
     }
 
-    private fun parseMessage(raw: String): AgentAction.SendMessage? {
-        if (!rx(WA).containsMatchIn(raw)) return null
-        for (pattern in listOf(chatThenSend, sendMessageTo, sendContactMessage, messageContact)) {
-            val g = pattern.find(raw)?.groupValues ?: continue
-            return message(contact = g[1], text = g[3], explicit = g[2].isNotBlank())
+    fun hasNextTask(s: String) = nextTask.containsMatchIn(s)
+
+    // ---- WhatsApp ----
+
+    private val openWa = rx("""^$OPEN$WA(?:\s+app)?$JOIN""")
+    private val onWa = rx("""\s+(?:on|in|via|through|using|with)\s+$WA\b""")
+    private const val THEM = """(?:him|her|them)"""
+    private const val PHOTO = """(photo|picture|pic|image|screen\s?shot)"""
+    private const val WHICH = """(?:(?:the|my|a|this|that)\s+)?(?:(?:last|latest|newest|most\s+recent|recent)\s+)?"""
+    private const val TOOK = """(?:\s+(?:that\s+)?i\s+(?:just\s+)?took)?"""
+    private const val FIND = """(?:open|go\s+(?:in)?to|find|look\s+for|search\s+for|search|select|tap\s+on|tap)"""
+
+    private val waCall = rx("""^(?:(?:make|start|place)\s+an?\s+)?(?:(video|voice|audio)\s+)?(?:call|ring)(?:\s+to|\s+with)?\s+(.+)$""")
+    private val waCallNoun = rx("""^(?:give|make)\s+(.+?)\s+a\s+(?:(video|voice|audio)\s+)?call$""")
+    private val photoTo = rx("""^(?:send|share)\s+$WHICH$PHOTO$TOOK\s+(?:to|with)\s+(.+)$""")
+    private val photoFor = rx("""^(?:send|share)\s+(.+?)\s+(?:the|my|a)\s+(?:(?:last|latest|newest|recent)\s+)?$PHOTO$TOOK$""")
+    // "(open|find) Kasun('s chat) and (tell him|send|say|type) ..."
+    private val chatThen = rx(
+        """^$FIND\s+(?:the\s+|my\s+)?(?:(?:chat|conversation)\s+(?:of|with|for)\s+)?(.+?)(?:'s)?(?:\s+(?:chat|conversation))?""" +
+            """\s*,?\s+(?:and\s+then\s+|then\s+|and\s+)?((?:send|write|type|text|message|tell|say|reply)\b|let\s+$THEM\s+know\b)(.*)$"""
+    )
+    private val justChat = rx("""^$FIND\s+(?:the\s+|my\s+)?(?:(?:chat|conversation)\s+(?:of|with|for)\s+(.+)|(.+?)(?:'s)?\s+(?:chat|conversation))$""")
+    private val anyChat = rx("""^$FIND\s+(.+)$""")
+    private val afterVerb = rx("""^(?:\s+to)?(?:\s+$THEM)?\s*,?\s*(?:(?:an?|the)\s+)?(?:(?:$WA\s+)?(?:message|text)\b\s*)?""")
+    private val let = rx("""^let\s+(.+?)\s+know\b\s*,?\s*(.*)$""")
+    private val sendTo = rx("""^(?:send|write|drop)\s+(?:an?\s+)?(?:$WA\s+)?(?:message|msg|$WA)\s+to\s+(.+)$""")
+    private val sendNameMessage = rx("""^(?:send|write|drop)\s+(.+?)\s+an?\s+(?:$WA\s+)?(?:message|msg|text|$WA)\b\s*(.*)$""")
+    private val tell = rx("""^(?:tell|message|$WA)\s+(.+)$""")
+    private val textName = rx("""^text\s+(.+)$""")
+    private val sendTextTo = rx("""^send\s+(.+)\s+to\s+(.+?)$""")
+    private val saying = rx("""^(?:and\s+tell\s+$THEM(?:\s+that)?|saying\s+that|saying|that\s+says|which\s+says|says|that|and\s+say|to\s+say|say)\b\s*[:,]?\s*""")
+    private val notPeople = rx("""^(?:me|it|us|myself|you)\b.*""")
+    private val someone = rx("""^(?:him|her|them|someone|somebody|a\s+friend|(?:some|a|this|that|the)\s+(?:person|guy|man|woman|girl|boy|one|contact|chat))(?:'s)?$""")
+
+    fun dropSaying(s: String) = s.trim().replace(saying, "").trim()
+
+    /** "him" or "this guy" becomes an empty contact: the app then asks who is meant. */
+    fun contactOrAsk(name: String): String = name.trim(' ', ',', '"', '\'').let { if (someone.matches(it)) "" else it }
+
+    /** Words that start a sentence rather than continue a name. */
+    private val sentenceStart = rx(
+        """\s+(?=(?:and\s+(?:say|tell\s+$THEM)|saying|that|to\s+say|says|i|i'm|i'll|i've|i'd|we|we're|we'll|you|you're|he|she|they|it|it's|its|the|a|an|my|your|our|his|her|their|this|there|to|hi|hello|hey|please|don't|do|did|does|""" +
+            """can|could|will|would|should|are|is|am|was|have|has|let|let's|meet|happy|good|great|see|call|come|bring|buy|get|give|send|where|what|when|why|how|who|which|thanks|thank|sorry|not|no|yes|ok|okay|sure|congratulations|on\s+my|at|in|about|if|be|just|dinner|lunch|if)\b)"""
+    )
+
+    /**
+     * Splits "Kasun Perera I'll be late" into name and text. Speech has no punctuation, so the name ends at the first
+     * word that starts a sentence; otherwise it is the run of capitalised words, or just the first word.
+     */
+    fun splitContactText(body: String): Pair<String, String>? {
+        val s = body.trim()
+        Regex("""^([^:,]{1,40})[:,]\s+(.+)$""").find(s)?.takeIf { it.groupValues[1].split(' ').size <= 4 && !it.groupValues[2].contains(rx("""\band\b""")) }
+            ?.let { return it.groupValues[1].trim() to dropSaying(it.groupValues[2]) }
+        val from = if (rx("""^(?:my|the|this|that|a)\s+(?!saying\b|says\b|to\b).*""").matches(s)) s.indexOf(' ') + 1 else 0
+        sentenceStart.find(s, from)?.let { m ->
+            val name = s.substring(0, m.range.first).trim()
+            if (name.isNotEmpty() && name.split(' ').size <= 8) return name to s.substring(m.range.last + 1).let { t ->
+                val said = dropSaying(t)
+                // "tell Amma to call me" is sent as "call me"
+                if (said == t.trim()) t.trim().replace(rx("""^to\s+(?=\S)"""), "") else said
+            }
         }
-        val g = sendTextTo.find(raw)?.groupValues ?: return null
-        return message(contact = g[2], text = g[1], explicit = false)
+        val words = s.split(Regex("\\s+"))
+        val lead = if (from > 0) 2 else words.takeWhile { it.first().isUpperCase() }.size.coerceIn(1, 3)
+        return words.take(lead).joinToString(" ") to words.drop(lead).joinToString(" ")
     }
 
-    private fun message(contact: String, text: String, explicit: Boolean): AgentAction.SendMessage? {
-        val name = contact.trim(' ', ',', '"', '\'')
-        val body = text.replace(rx("""\s+(?:on|in|via)\s+$WA$"""), "").trim()
+    private fun parseWhatsApp(raw: String): AgentAction? {
+        val named = rx(WA).containsMatchIn(raw)
+        val rest = raw.replaceFirst(openWa, "").let { if (it != raw && it.isBlank()) return null else it }
+        val opened = rest != raw
+        val s = rest.replaceFirst(onWa, " ").replace(Regex("\\s+"), " ").trim()
+
+        if (named) {
+            val direct = s.replaceFirst(rx("""\b$WA\s+(?=(?:video\s+|voice\s+|audio\s+)?call\b)"""), "").replace(rx("""^$WA\s+(?=call)"""), "")
+            waCall.find(direct)?.groupValues?.let { g -> return waCall(g[2], g[1]) }
+            waCallNoun.find(direct)?.groupValues?.let { g -> return waCall(g[1], g[2]) }
+        }
+        if (s.startsWith("video call ", true) || s.startsWith("make a video call to ", true)) return waCall.find(s)?.groupValues?.let { waCall(it[2], "video") }
+
+        photoTo.find(s)?.groupValues?.let { return photo(it[2], it[1]) }
+        photoFor.find(s)?.groupValues?.let { return photo(it[1], it[2]) }
+
+        if (opened || named || rx("""\b(?:chat|conversation)\b""").containsMatchIn(s)) {
+            chatThen.find(s)?.groupValues?.let { g ->
+                val tail = g[3].replaceFirst(afterVerb, "")
+                val explicit = !rx("send|write|type").matches(g[2]) || saying.containsMatchIn(tail) || rx("""^(?:\s+to)?\s+$THEM\b.*""").matches(g[3])
+                return message(g[1], dropSaying(tail), explicit)
+            }
+            justChat.find(s)?.groupValues?.let { g -> return chat(g[1] + g[2]) }
+            if (opened) anyChat.find(s)?.groupValues?.get(1)?.let { return chat(it) }
+        }
+
+        let.find(s)?.groupValues?.let { return message(it[1], dropSaying(it[2]), true) }
+        sendTo.find(s)?.groupValues?.get(1)?.let { body -> return split(body) }
+        if (named || !rx("""\ba\s+text\b""").containsMatchIn(s)) {
+            sendNameMessage.find(s)?.groupValues?.let { return message(it[1], dropSaying(it[2]), true) }
+        }
+        tell.find(s)?.groupValues?.get(1)?.let { body -> return if (notPeople.matches(body)) null else split(body) }
+        if (named) {
+            textName.find(s)?.groupValues?.get(1)?.let { body -> return split(body) }
+            sendTextTo.find(s)?.groupValues?.let { return message(it[2], it[1], false) }
+        }
+        return null
+    }
+
+    private fun split(body: String): AgentAction? = splitContactText(body)?.let { (who, text) -> message(who, text, true) }
+
+    private fun chat(name: String): AgentAction? {
+        val who = contactOrAsk(name).removeSuffix("'s")
+        return if (nextTask.containsMatchIn(name) || who.split(' ').size > 5 || rx("""(?:settings|status|updates|calls|communities|new\s+group|chats|my)""").matches(who)) null
+        else AgentAction.OpenChat(who)
+    }
+
+    private fun waCall(name: String, kind: String): AgentAction? {
+        val who = contactOrAsk(name)
+        return if (nextTask.containsMatchIn(name) || who.split(' ').size > 5 || who.equals("volume", true)) null
+        else AgentAction.WhatsAppCall(who, kind.equals("video", true))
+    }
+
+    private fun photo(name: String, what: String): AgentAction? {
+        val who = contactOrAsk(name)
+        return if (nextTask.containsMatchIn(name) || who.split(' ').size > 5) null else AgentAction.SendPhoto(who, what.startsWith("screen", true))
+    }
+
+    private fun message(contact: String, text: String, explicit: Boolean): AgentAction? {
+        val name = contactOrAsk(contact)
+        if (notPeople.matches(name)) return null
+        val body = text.trim(' ', ',')
         val quoted = body.length > 2 && body.first() in "\"'" && body.last() == body.first()
-        val clean = body.trim(' ', '"')
-            .let { if (quoted) it.trim('\'') else it }
-        if (name.isEmpty() || clean.isEmpty() || name.split(' ').size > 5) return null
-        if (rx("""^(?:him|her|them|it|me|someone|somebody|(?:some|a|this|that|the)\s+(?:person|guy|one))$""").matches(name)) return null
+        val clean = body.trim(' ', '"').let { if (quoted) it.trim('\'') else it }
         if (!quoted) {
             if (nextTask.containsMatchIn(clean)) return null
-            // "send the photo", "send my location": a thing, not words to type
+            // "send the file", "send my location": a thing, not words to type
             if (!explicit && rx("""^(?:an?|the|my|this|that|it|his|her|our|your|these|those)\b.*""").matches(clean)) return null
         }
-        return AgentAction.SendMessage(name, clean)
+        val people = name.split(rx("""\s*,\s*(?:and\s+)?|\s+and\s+""")).map { contactOrAsk(it) }
+        if (people.any { it.split(' ').size > 5 }) return null
+        return if (people.size > 1) AgentAction.MessageMany(people.filter { it.isNotEmpty() }, clean) else AgentAction.SendMessage(name, clean)
+    }
+
+    private val editWhole = rx("""^(?:no\s*,?\s*|actually\s*,?\s*|wait\s*,?\s*|sorry\s*,?\s*)*(?:change\s+(?:it|that|the\s+(?:message|text))\s+to|make\s+(?:it|that)\s+(?:say\s+)?|(?:it\s+should\s+)?say|write|i\s+meant|instead\s+say)\s+(.+?)(?:\s+instead)?$""")
+    private val editPart = rx("""^(?:no\s*,?\s*|actually\s*,?\s*)*(?:change|replace)\s+(.+?)\s+(?:to|with)\s+(.+)$""")
+    private val editAdd = rx("""^(?:also\s+)?add\s+(.+)$""")
+
+    /** A spoken correction of a message that is waiting for "yes". Null = not a correction. */
+    fun editMessage(current: String, said: String): String? {
+        val s = said.trim().trimEnd('.', '!')
+        editAdd.find(s)?.let { return "$current ${it.groupValues[1].trim()}" }
+        editWhole.find(s)?.let { return dropSaying(it.groupValues[1]).trim(' ', '"') }
+        editPart.find(s)?.let { val (old, new) = it.destructured
+            if (current.contains(old, ignoreCase = true)) return current.replace(old, new.trim(), ignoreCase = true) }
+        return null
     }
 
     private fun parseYouTube(raw: String): AgentAction.YouTube? {
@@ -145,14 +259,33 @@ object CommandParser {
 
     // ---- Spoken replies while something is waiting or running ----
 
-    private fun bare(s: String) = s.lowercase().replace('’', '\'').replace(Regex("[^\\p{L}\\p{N}' ]"), " ").replace(Regex("\\s+"), " ").trim()
+    private fun bare(s: String) = s.lowercase().replace('’', '\'').replace(Regex("[^\\p{L}\\p{M}\\p{N}\u200D' ]"), " ").replace(Regex("\\s+"), " ").trim()
 
-    private val yes = rx("""(?:(?:yes|yeah|yep|yup|sure|ok|okay|confirm|approve|approved|please|go ahead|do it|send it|send|correct)\s*)+""")
-    private val no = rx("""(?:no|nope|cancel|stop|don't|do not|never mind|nevermind|wait)\b.*""")
-    private val stop = rx("""(?:(?:please|ok|okay|hey|skynomad)\s+)*(?:stop|cancel|abort|never mind|nevermind)(?:\s+(?:it|that|this|now|please|the task|everything|skynomad|stop))*""")
+    private val yes = rx("""(?:(?:yes|yeah|yep|yup|sure|ok|okay|confirm|approve|approved|please|go ahead|do it|send it|send|correct|ඔව්|හරි|යවන්න)\s*)+""")
+    private val no = rx("""(?:(?:no|nope|cancel|stop|don't|do not|never mind|nevermind|wait)\b|නැහැ|නෑ|එපා).*""")
+    private val stop = rx("""(?:(?:please|ok|okay|hey|skynomad)\s+)*(?:stop|cancel|abort|never mind|nevermind|නවත්වන්න|නවතින්න)(?:\s+(?:it|that|this|now|please|the task|everything|skynomad|stop))*""")
     private val resume = rx("""(?:resume|continue|carry on|keep going|go on)(?:\s+(?:please|it|the task|now))*""")
     private val correction = rx("""(?:no|actually|instead|wait|also|sorry|i mean|i meant|not)\b.+""")
-    private val command = rx("""(?:go|open|launch|start|switch|send|message|text|search|find|look|play|set|reduce|decrease|lower|increase|raise|turn|mute|dim|type|write|scroll|swipe|tap|click|press|take|close|call|show|read|clear)\b.+""")
+    private val continuation = rx("""^(?:and\s+then|and|then)\s+(?=\S)""")
+
+    /**
+     * "…and tell her I'll be late", said after the pause was already taken as the end of [last].
+     * Joined only when [last] did nothing that would be done twice; otherwise it is a command of its own.
+     * Null when [said] doesn't continue anything.
+     */
+    fun continueCommand(last: String, said: String): String? {
+        if (last.isBlank() || !continuation.containsMatchIn(said)) return null
+        val before = parse(last)
+        val joined = "$last $said"
+        return if ((before == null || before is AgentAction.OpenChat) && parse(joined) != null) joined else said.replace(continuation, "")
+    }
+
+    private val wake = rx("""^.{0,25}?\b(?:hey|hi|ok|okay|a|hay)\s+(?:sky\s?(?:nomad|no\s?mad|nomads|nomat|normal|nomed)|scan\s?nomad|skynet\s?mad)\b[\s,.!]*(.*)$""")
+
+    /** What follows "Hey Skynomad" (may be empty), or null when it wasn't said. Allows for common mishearings. */
+    fun afterWakeWord(s: String): String? = wake.find(s.trim())?.groupValues?.get(1)?.trim()
+
+    private val command = rx("""(?:go|open|launch|start|switch|send|message|text|search|find|look|play|set|reduce|decrease|lower|increase|raise|turn|mute|dim|type|write|scroll|swipe|tap|click|press|take|close|call|show|read|clear|tell|let|remind|wake|create|make|add|put|write|text|email|navigate|pause|skip|summari[sz]e|translate|reply|share|video|note|undo|change|repeat|do|check|drive|give|get|start|resume|next)\b.*""")
 
     /** true = approve, false = reject, null = unclear (never guess an approval). */
     fun yesNo(s: String): Boolean? = bare(s).let { if (no.matches(it)) false else if (yes.matches(it)) true else null }
@@ -171,6 +304,7 @@ object CommandParser {
     /** How long to wait for more speech: longest when the sentence clearly isn't finished. */
     fun pauseAllowanceMs(heard: String): Long = when {
         unfinished.matches(bare(heard)) -> 4_000L
+        parse(heard) is AgentAction.OpenChat -> 3_000L // "…and tell her I'll be late" usually follows
         onlyOpens.matches(bare(heard)) -> 2_500L // "go to YouTube" is usually followed by "and search ..."
         else -> 1_200L
     }

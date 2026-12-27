@@ -73,7 +73,7 @@ class SkydiveOverlayService : Service() {
         } else {
             SkydiveApp.instance.sessionManager.log(
                 "agent",
-                "Grant 'Display over other apps' permission to show Skydive overlay and AI cursor."
+                "Grant 'Display over other apps' permission to show the Skynomad overlay and AI cursor."
             )
         }
     }

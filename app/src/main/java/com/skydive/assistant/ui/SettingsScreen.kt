@@ -55,7 +55,9 @@ import com.skydive.assistant.ui.theme.SkydiveText
 fun SettingsScreen(
     settings: SkydiveSettings,
     onUpdate: ((SkydiveSettings) -> SkydiveSettings) -> Unit,
-    onResetMemory: () -> Unit
+    onResetMemory: () -> Unit,
+    onBackup: () -> Unit,
+    onRestore: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -127,6 +129,47 @@ fun SettingsScreen(
                 ToggleRow("Attach live screen image for Vision AI", settings.useVisionWhenAvailable) { v ->
                     onUpdate { it.copy(useVisionWhenAvailable = v) }
                 }
+            }
+        }
+
+        item {
+            SettingsCard("Voice", "Language and hands-free listening.") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("" to "Phone language", "si-LK" to "සිංහල (Sinhala)").forEach { (tag, label) ->
+                        FilterChip(
+                            selected = settings.voiceLanguage == tag,
+                            onClick = { onUpdate { it.copy(voiceLanguage = tag) } },
+                            label = { Text(label, fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SkydiveBlue.copy(alpha = 0.35f),
+                                selectedLabelColor = SkydiveCyan
+                            )
+                        )
+                    }
+                }
+                Text(
+                    "Sinhala needs a phone speech service that supports it. Everyday commands work directly; longer ones need the AI.",
+                    color = SkydiveMuted,
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                ToggleRow("Hands-free: \"Hey Skynomad\"", settings.wakeWord) { v -> onUpdate { it.copy(wakeWord = v) } }
+                Text(
+                    "Keeps the microphone on while the floating bar is open, which uses more battery. What is heard before \"Hey Skynomad\" is not kept. " +
+                        "On phones that can't recognise speech themselves, it is handled by the phone's speech service.",
+                    color = SkydiveMuted,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        item {
+            SettingsCard("Backup", "Settings, notes, reminders, shortcuts and nicknames in one file.") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onBackup, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, SkydiveBorder)) { Text("Save backup", color = SkydiveText) }
+                    OutlinedButton(onClick = onRestore, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, SkydiveBorder)) { Text("Restore", color = SkydiveText) }
+                }
+                Text("Your API key and history are never included.", color = SkydiveMuted, fontSize = 12.sp)
             }
         }
 
@@ -250,7 +293,7 @@ fun SettingsScreen(
 
         // Custom Instructions & Privacy
         item {
-            SettingsCard("Custom Instructions & Privacy", "Standing rules respected by Skydive on every action.") {
+            SettingsCard("Custom Instructions & Privacy", "Standing rules respected by Skynomad on every action.") {
                 OutlinedTextField(
                     value = settings.customInstructions,
                     onValueChange = { v -> onUpdate { it.copy(customInstructions = v) } },
@@ -260,7 +303,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
-                ToggleRow("Keep session transcript in app", settings.keepLocalTranscript) { v ->
+                ToggleRow("Keep a history of commands on this phone", settings.keepLocalTranscript) { v ->
                     onUpdate { it.copy(keepLocalTranscript = v) }
                 }
                 Text(
@@ -274,7 +317,7 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, SkydiveBorder)
                 ) {
-                    Text("Reset Skydive Instructions", color = SkydiveText)
+                    Text("Reset Skynomad Instructions", color = SkydiveText)
                 }
             }
         }
@@ -282,7 +325,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsCard(title: String, subtitle: String, content: @Composable () -> Unit) {
+internal fun SettingsCard(title: String, subtitle: String, content: @Composable () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = SkydiveSurface),
         border = BorderStroke(1.dp, SkydiveBorder),

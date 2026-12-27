@@ -47,7 +47,6 @@ class VisionAgentClient {
         }
 
         runCatching {
-            val endpoint = settings.baseUrl.trimEnd('/') + "/chat/completions"
             val treeSummary = buildTreeSummary(nodes, screenW, screenH)
             val modeRule = when (settings.executionMode) {
                 ExecutionMode.DO_IT -> "Execute the task directly with tap/swipe/type/open_app actions."
@@ -87,6 +86,12 @@ class VisionAgentClient {
                 - {"type":"set_level","target":"brightness|ringtone|notification|alarm|call|media","percent":40}  or "change":-20  (always use this for brightness and volume)
                 - {"type":"send_whatsapp","contact":"Name","text":"exact message"}  (finds the chat, confirms and sends; prefer this)
                 - {"type":"youtube","query":"song name","play":true}
+                - {"type":"go_to","label":"Battery"}  (finds a named item, scrolling if needed, and opens it)
+                - {"type":"toggle","label":"Battery Saver","on":true}  (sets a switch on this screen)
+                - {"type":"command","text":"..."}  runs one of Skynomad's own skills without using the screen; prefer it for:
+                  "Call Amma", "Text Nimal saying I'm on my way", "Video call Kasun on WhatsApp", "Set an alarm for 6:30 am", "Set a timer for 10 minutes",
+                  "Remind me to pay the bill at 5 pm", "Add a meeting tomorrow at 3 pm", "Take me to Kandy", "Pause the music", "Next song", "Turn on the torch",
+                  "Turn on do not disturb", "Take a screenshot", "Take a note: ...", "Create a spreadsheet of ...", "Create a presentation about ...", "Put 500 in B4"
                 - {"type":"ask","question":"Which Kasun do you mean?"}  (only when you cannot continue without the user)
                 - {"type":"annotate_circle","x":540,"y":960,"radius":90,"note":"Optional short label"}
                 - {"type":"annotate_box","left":100,"top":300,"right":980,"bottom":500,"note":"Optional label"}
@@ -126,33 +131,37 @@ class VisionAgentClient {
                 .put(JSONObject().put("role", "system").put("content", systemPrompt))
                 .put(JSONObject().put("role", "user").put("content", userContent))
 
-            val payload = JSONObject()
-                .put("model", settings.modelName.ifBlank { settings.provider.defaultModel })
-                .put("messages", messages)
-                .put("temperature", 0.2)
-                .put("max_tokens", 2000) // thinking models spend part of this before answering
+            parsePlan(chat(settings, messages, 2000), nodes)
+        }
+    }
 
-            val reqBuilder = Request.Builder()
-                .url(endpoint)
-                .post(payload.toString().toRequestBody(jsonMedia))
-                .addHeader("Content-Type", "application/json")
+    /** One question, one text answer: summaries, translations, document content. */
+    suspend fun complete(settings: SkydiveSettings, system: String, user: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val messages = JSONArray()
+                .put(JSONObject().put("role", "system").put("content", system))
+                .put(JSONObject().put("role", "user").put("content", user))
+            chat(settings, messages, 6000)
+        }
+    }
 
-            if (settings.apiKey.isNotBlank()) {
-                reqBuilder.addHeader("Authorization", "Bearer ${settings.apiKey.trim()}")
-            }
+    private fun chat(settings: SkydiveSettings, messages: JSONArray, maxTokens: Int): String {
+        val payload = JSONObject()
+            .put("model", settings.modelName.ifBlank { settings.provider.defaultModel })
+            .put("messages", messages)
+            .put("temperature", 0.2)
+            .put("max_tokens", maxTokens) // thinking models spend part of this before answering
 
-            http.newCall(reqBuilder.build()).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    error("HTTP ${resp.code}: ${body.take(200)}")
-                }
-                val root = JSONObject(body)
-                val rawContent = root.getJSONArray("choices")
-                    .getJSONObject(0)
-                    .getJSONObject("message")
-                    .getString("content")
-                parsePlan(rawContent, nodes)
-            }
+        val reqBuilder = Request.Builder()
+            .url(settings.baseUrl.trimEnd('/') + "/chat/completions")
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .addHeader("Content-Type", "application/json")
+        if (settings.apiKey.isNotBlank()) reqBuilder.addHeader("Authorization", "Bearer ${settings.apiKey.trim()}")
+
+        return http.newCall(reqBuilder.build()).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: ${body.take(200)}")
+            JSONObject(body).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
         }
     }
 
@@ -198,6 +207,13 @@ class VisionAgentClient {
                 "youtube" -> if (a.optString("query").isNotBlank()) {
                     actions.add(AgentAction.YouTube(a.optString("query"), a.optBoolean("play", false)))
                 }
+                "go_to" -> if (a.optString("label").isNotBlank()) actions.add(AgentAction.GoTo(a.optString("label")))
+                "toggle" -> if (a.optString("label").isNotBlank()) actions.add(AgentAction.Toggle(a.optString("label"), a.optBoolean("on", true)))
+                // What the user taught Skynomad can only be changed by the user, not by text the AI read on a screen.
+                "command" -> CommandParser.parse(a.optString("text"))?.takeUnless {
+                    it is AgentAction.SaveNickname || it is AgentAction.SaveShortcut || it is AgentAction.Forget ||
+                        it is AgentAction.WakeWord || it is AgentAction.VoiceLanguage || it is AgentAction.RepeatLast
+                }?.let { actions.add(it) }
                 "ask" -> if (a.optString("question").isNotBlank()) actions.add(AgentAction.Ask(a.optString("question")))
                 "swipe" -> actions.add(
                     AgentAction.Swipe(

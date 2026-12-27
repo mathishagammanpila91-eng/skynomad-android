@@ -39,7 +39,9 @@ class SettingsRepository(context: Context) {
             apiKey = prefs.getString("api_key", "") ?: "",
             baseUrl = prefs.getString("base_url", provider.defaultBaseUrl) ?: provider.defaultBaseUrl,
             modelName = prefs.getString("model_name", provider.defaultModel) ?: provider.defaultModel,
-            keepLocalTranscript = prefs.getBoolean("keep_transcript", true)
+            keepLocalTranscript = prefs.getBoolean("keep_transcript", true),
+            voiceLanguage = prefs.getString("voice_language", "") ?: "",
+            wakeWord = prefs.getBoolean("wake_word", false)
         )
     }
 
@@ -64,6 +66,8 @@ class SettingsRepository(context: Context) {
             .putString("base_url", next.baseUrl)
             .putString("model_name", next.modelName)
             .putBoolean("keep_transcript", next.keepLocalTranscript)
+            .putString("voice_language", next.voiceLanguage)
+            .putBoolean("wake_word", next.wakeWord)
             .apply()
     }
 

@@ -4,6 +4,26 @@ A voice assistant that uses your phone for you. Say what you want, and Skynomad 
 
 **Download:** get the APK from the [Releases page](https://github.com/mathishagammanpila91-eng/skynomad-android/releases/latest). Updates from there install over your current version and keep your settings (1.3.0 or later).
 
+## New in 1.4
+
+Say it in your own words. Anything that reaches another person (messages, calls, texts, emails, photos) is read back and waits for your "yes", and you can correct it first: "change it to 10 minutes late".
+
+- **WhatsApp**: "Go to WhatsApp, search for Kasun's chat and tell him I'll be late", "Tell Amma and Nimal that dinner is at 8", "Send my last photo to Amma", "Video call Amma on WhatsApp"
+- **Calls, texts, email**: "Call Amma", "Text Nimal I'm on my way", "Email Kasun about the report saying it is ready"
+- **Notifications**: "Read my notifications", "Reply to Kasun saying ok"
+- **Time**: "Wake me at 6:30", "Set a timer for 10 minutes", "Remind me to pay the bill at 5", "Add a meeting tomorrow at 3"
+- **Phone**: "Take me to Kandy", "Pause the music", "Next song", "Turn on the torch", "Turn on do not disturb", "Take a screenshot", "Turn on battery saver"
+- **Moving around apps**: "Open Settings, go to Battery, turn on battery saver"
+- **Excel and PowerPoint files**: "Create a spreadsheet for my monthly expenses", "Put 500 in B4", "Add a total under this column", "Create a presentation about healthy food", "Add a slide about pricing", "Change this slide's title to Our Plan", "Undo". Skynomad edits the file itself, so save and close it in the other app first. New files are filled in by your AI; without one they start nearly empty.
+- **Files**: "Open the PDF I downloaded yesterday"
+- **Notes, nicknames, shortcuts**: "Take a note: ...", "My boss is Nimal Perera", "When I say work mode, turn on do not disturb and open Slack", "Do that again". See and delete them in the **Saved** tab, with a history of what Skynomad did
+- **Screen**: "Summarise this chat", "Translate this to Sinhala" (AI needed)
+- **Sinhala** commands, if your phone's speech service supports them (Settings > Voice)
+- **"Hey Skynomad"** hands-free listening while the floating bar is open. Off by default; uses more battery
+- **Setup check, backup and update alerts**: "Check my setup", Settings > Backup (never includes your API key), and a notification when a new version is out
+
+Each optional permission is asked for only when a command needs it. Skynomad never presses Android's own permission or install boxes.
+
 ## New in 1.3.1
 
 - **Pauses no longer cut you off**: phrases split by a pause are joined into one command. It waits longest when the sentence is clearly unfinished ("... a video called").

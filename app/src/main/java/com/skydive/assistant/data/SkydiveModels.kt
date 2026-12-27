@@ -1,6 +1,8 @@
 package com.skydive.assistant.data
 
 import android.graphics.Rect
+import java.time.LocalDate
+import java.time.LocalDateTime
 
 enum class ActionSpeed(
     val label: String,
@@ -20,7 +22,7 @@ enum class ActionSpeed(
     ),
     BALANCED(
         label = "Balanced",
-        description = "Default Skydive pace",
+        description = "Default Skynomad pace",
         moveDurationMs = 380L,
         preClickPauseMs = 110L,
         postActionDelayMs = 320L,
@@ -37,7 +39,7 @@ enum class ActionSpeed(
 }
 
 enum class ExecutionMode(val label: String, val shortLabel: String, val description: String) {
-    DO_IT("Act for me", "Act", "Skydive moves its cursor, clicks, scrolls, and types."),
+    DO_IT("Act for me", "Act", "Skynomad moves its cursor, clicks, scrolls, and types."),
     GUIDE_ME("Guide & annotate", "Guide", "Circles, arrows, and callout notes instead of clicking."),
     HYBRID("Smart hybrid", "Smart", "Asks or guides on ambiguous steps, acts on clear ones.")
 }
@@ -137,7 +139,9 @@ data class SkydiveSettings(
     val apiKey: String = "",
     val baseUrl: String = AiProvider.OPENAI.defaultBaseUrl,
     val modelName: String = AiProvider.OPENAI.defaultModel,
-    val keepLocalTranscript: Boolean = true
+    val keepLocalTranscript: Boolean = true,
+    val voiceLanguage: String = "", // empty = the phone's language
+    val wakeWord: Boolean = false
 ) {
     /** A key is set, or the model runs locally and needs none. */
     val aiReady: Boolean
@@ -158,9 +162,86 @@ sealed class LevelChange {
     data class By(val percent: Int) : LevelChange()
 }
 
+/** Asks the user itself, naming the contact it really found. */
+sealed interface ConfirmsItself
+
+/** Taps its own way through WhatsApp or YouTube: not allowed in guide mode. */
+sealed interface DrivesScreen
+
+enum class MediaKey { PLAY, PAUSE, NEXT, PREVIOUS }
+enum class OfficeKind(val label: String, val extension: String, val mime: String) {
+    EXCEL("spreadsheet", "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    POWERPOINT("presentation", "pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation")
+}
+
+/** [extensions] empty = any type. [day] = the day the file was added. */
+data class FileQuery(
+    val extensions: List<String> = emptyList(),
+    val words: List<String> = emptyList(),
+    val day: LocalDate? = null
+)
+
+sealed class OfficeEdit {
+    data class SetCell(val cell: String, val value: String) : OfficeEdit()
+    data class AddRow(val values: List<String>) : OfficeEdit()
+    data class Total(val column: String?) : OfficeEdit() // null = the last column with numbers
+    data class SlideTitle(val slide: Int?, val title: String) : OfficeEdit() // null = ask, -1 = last
+    data class AddSlide(val topic: String) : OfficeEdit()
+}
+
 sealed class AgentAction {
     data class SetLevel(val target: LevelTarget, val change: LevelChange) : AgentAction()
-    data class SendMessage(val contact: String, val text: String) : AgentAction() // WhatsApp
+
+    // WhatsApp. An empty contact or text means "ask the user for it".
+    data class SendMessage(val contact: String, val text: String) : AgentAction(), ConfirmsItself, DrivesScreen
+    data class MessageMany(val contacts: List<String>, val text: String) : AgentAction(), ConfirmsItself, DrivesScreen
+    data class OpenChat(val contact: String) : AgentAction(), DrivesScreen
+    data class WhatsAppCall(val contact: String, val video: Boolean) : AgentAction(), ConfirmsItself, DrivesScreen
+    data class SendPhoto(val contact: String, val screenshot: Boolean) : AgentAction(), ConfirmsItself, DrivesScreen
+
+    data class Call(val who: String) : AgentAction(), ConfirmsItself
+    data class Sms(val contact: String, val text: String) : AgentAction(), ConfirmsItself
+    data class Email(val to: String, val subject: String, val body: String) : AgentAction()
+    data class ReplyNotification(val from: String, val text: String) : AgentAction(), ConfirmsItself
+    data object ReadNotifications : AgentAction()
+
+    data class SetAlarm(val at: LocalDateTime) : AgentAction()
+    data class SetTimer(val seconds: Int) : AgentAction()
+    data class Remind(val text: String, val at: LocalDateTime?) : AgentAction()
+    data class AddEvent(val title: String, val at: LocalDateTime, val allDay: Boolean) : AgentAction()
+    data class Directions(val place: String) : AgentAction()
+
+    data class Media(val key: MediaKey) : AgentAction()
+    data class Torch(val on: Boolean) : AgentAction()
+    data class DoNotDisturb(val on: Boolean) : AgentAction()
+    data object Screenshot : AgentAction()
+
+    data class SaveNote(val text: String) : AgentAction()
+    data object ReadNotes : AgentAction()
+    data class FindFile(val query: FileQuery) : AgentAction()
+    data class SaveShortcut(val name: String, val steps: String) : AgentAction()
+    data object ListShortcuts : AgentAction()
+    data class SaveNickname(val nickname: String, val contact: String) : AgentAction()
+    data class Forget(val name: String) : AgentAction()
+    data object ReadHistory : AgentAction()
+    data object RepeatLast : AgentAction()
+
+    data object Summarise : AgentAction()
+    data class Translate(val language: String, val text: String = "") : AgentAction() // empty text = the screen
+
+    data class CreateOffice(val kind: OfficeKind, val topic: String) : AgentAction()
+    data class EditOffice(val edit: OfficeEdit) : AgentAction()
+    data object UndoOffice : AgentAction()
+
+    data object CheckUpdate : AgentAction()
+    data object CheckSetup : AgentAction()
+    data class VoiceLanguage(val tag: String) : AgentAction()
+    data class WakeWord(val on: Boolean) : AgentAction()
+
+    /** Later step of a command: opens the named item, scrolling to find it, or the app of that name. */
+    data class GoTo(val label: String) : AgentAction()
+    data class Toggle(val label: String, val on: Boolean) : AgentAction()
+
     data class YouTube(val query: String, val play: Boolean) : AgentAction()
     data class Ask(val question: String) : AgentAction()
     data class Tap(val x: Float, val y: Float, val label: String = "") : AgentAction()
@@ -168,7 +249,8 @@ sealed class AgentAction {
     data class Swipe(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val label: String = "") : AgentAction()
     data class TypeText(val text: String, val x: Float = -1f, val y: Float = -1f, val submit: Boolean = false) : AgentAction()
     data class GlobalNav(val kind: String) : AgentAction() // back, home, recents, notifications
-    data class OpenApp(val query: String) : AgentAction()
+    /** [fresh]: at its first page, not wherever it was left. */
+    data class OpenApp(val query: String, val fresh: Boolean = false) : AgentAction()
     data class OpenAppViaCursor(val query: String) : AgentAction()
     data class SearchInApp(val query: String, val submit: Boolean = true, val openFirstMatch: Boolean = false) : AgentAction()
     data class TapLabel(val query: String) : AgentAction()

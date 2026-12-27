@@ -109,7 +109,8 @@ class OverlayController(
 
     fun attach(preferredWm: WindowManager, windowType: Int) {
         mainHandler.post {
-            if (attached && activeWindowType == windowType) return@post
+            // A restarted accessibility service brings a new window manager, and its old windows are gone.
+            if (attached && activeWindowType == windowType && windowManager === preferredWm) return@post
             if (attached) detachInternal()
 
             windowManager = preferredWm

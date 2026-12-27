@@ -12,6 +12,7 @@ import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.skydive.assistant.SkydiveApp
 import com.skydive.assistant.data.ScreenNode
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -91,7 +92,7 @@ class SkydiveAccessibilityService : AccessibilityService() {
         val out = ArrayList<ScreenNode>(maxNodes)
         val roots = ArrayList<AccessibilityNodeInfo>()
 
-        val activeRoot = rootInActiveWindow
+        val activeRoot = appRoot()
         if (activeRoot != null) roots.add(activeRoot)
 
         // Include other visible non-system-bar windows (e.g., dialogs, keyboards if helpful)
@@ -167,11 +168,30 @@ class SkydiveAccessibilityService : AccessibilityService() {
         return out
     }
 
+    /** All readable text of the app in front, top to bottom, at full length. */
+    fun readText(): List<String> {
+        val out = ArrayList<String>()
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 40 || out.size > 600 || !node.isVisibleToUser || node.isPassword) return
+            (node.text ?: node.contentDescription)?.toString()?.trim()?.takeIf { it.length > 1 && !node.isEditable }?.let { if (out.lastOrNull() != it) out.add(it) }
+            for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
+        }
+        walk(appRoot(), 0)
+        return out
+    }
+
+    /** The app being worked in. Android calls our own floating bar the active window just after something was typed into it. */
+    private fun appRoot(): AccessibilityNodeInfo? = rootInActiveWindow?.takeIf { it.packageName != packageName }
+        ?: runCatching { windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }?.root }.getOrNull()
+        ?: rootInActiveWindow
+
     fun getActivePackageName(): String {
-        return rootInActiveWindow?.packageName?.toString().orEmpty()
+        return appRoot()?.packageName?.toString().orEmpty()
     }
 
     suspend fun performTap(x: Float, y: Float, durationMs: Long = 65L): Boolean {
+        // Granting permissions and installing apps is for the user's own finger, whatever a command or the AI says.
+        if (getActivePackageName().let { "permissioncontroller" in it || "packageinstaller" in it }) return false
         markAgentGestureWindow(durationMs)
         lastAgentTap = Triple(System.currentTimeMillis(), x.toInt(), y.toInt())
         val path = Path().apply { moveTo(x, y) }
@@ -216,7 +236,7 @@ class SkydiveAccessibilityService : AccessibilityService() {
 
     fun typeTextIntoFocused(text: String, targetX: Float = -1f, targetY: Float = -1f, submit: Boolean = false): Boolean {
         markAgentGestureWindow(450L)
-        val root = rootInActiveWindow ?: return false
+        val root = appRoot() ?: return false
 
         val targetNode: AccessibilityNodeInfo? = if (targetX >= 0f && targetY >= 0f) {
             findEditableAt(root, targetX.toInt(), targetY.toInt())
@@ -270,6 +290,7 @@ class SkydiveAccessibilityService : AccessibilityService() {
             "recents", "apps", "overview" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
             "notifications", "shade" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
             "quick_settings" -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+            "screenshot" -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
             else -> false
         }
     }

@@ -113,6 +113,8 @@ class FloatingHudView(
             setPadding(dp(12), dp(8), dp(8), dp(8))
             elevation = dp(12).toFloat()
             background = pillBg(0xEB0F172A.toInt(), 0x5538BDF8.toInt())
+            // The default (match parent) shrinks the bar to a short reply's width and cuts off its buttons.
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
         }
 
         statusDot = View(context).apply {

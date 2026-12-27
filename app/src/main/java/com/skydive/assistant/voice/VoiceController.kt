@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -15,6 +16,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
 import com.skydive.assistant.agent.CommandParser
+import com.skydive.assistant.agent.SinhalaCommands
 import com.skydive.assistant.data.AgentStatus
 import com.skydive.assistant.data.SessionManager
 import com.skydive.assistant.data.SettingsRepository
@@ -47,6 +49,13 @@ class VoiceController(
     private var conversationActive = false
     private var failureCount = 0
     private var useDefaultLanguage = false
+    private var lastLanguage = ""
+
+    /** Hands-free: listening only for "Hey Skynomad"; everything else that is heard is dropped. */
+    private var standby = false
+    private var wokenByVoice = false
+    private var awakeUntil = 0L
+    private var onDeviceFailed = false
     private var rearmRunnable: Runnable? = null
 
     /** Phrases of the current command so far, and the live text of the phrase being spoken now. */
@@ -55,6 +64,7 @@ class VoiceController(
     private val submitHeard = Runnable {
         val command = CommandParser.joinSpeech(heard, livePartial)
         clearHeard()
+        stayAwake()
         stopInternal(resetStatus = false)
         sessionManager.updateState { it.copy(voiceAmplitude = 0f, partialTranscript = "") }
         if (command.isNotEmpty()) onFinalCallback?.invoke(command)
@@ -72,7 +82,17 @@ class VoiceController(
     }
 
     /** The recognizer ended a phrase. The user may only be pausing, so keep listening before acting on it. */
-    private fun onPhrase(text: String) {
+    private fun onPhrase(spoken: String) {
+        var text = spoken
+        if (standby) {
+            livePartial = ""
+            text = CommandParser.afterWakeWord(spoken) ?: return scheduleRearm(200L)
+            standby = false
+            wokenByVoice = true
+            stayAwake()
+            sessionManager.updateState { it.copy(isConversationActive = true) }
+            if (text.isBlank()) return speak("Yes?")
+        }
         val answering = sessionManager.state.value.status == AgentStatus.CONFIRMING
         val stop = CommandParser.isStop(text)
         heard = if (stop) text else CommandParser.joinSpeech(heard, text)
@@ -104,6 +124,7 @@ class VoiceController(
     private fun onSpeechFinished() {
         mainHandler.removeCallbacks(speechWatchdog)
         isSpeaking = false
+        stayAwake()
         resumeConversationIfActive()
     }
 
@@ -111,7 +132,7 @@ class VoiceController(
     private fun showVoiceStatus(detail: String) {
         sessionManager.updateState {
             when (it.status) {
-                AgentStatus.IDLE, AgentStatus.LISTENING, AgentStatus.ERROR ->
+                AgentStatus.IDLE, AgentStatus.LISTENING, AgentStatus.ERROR -> if (standby) it.copy(status = AgentStatus.IDLE, statusDetail = "Say \"Hey Skynomad\"") else
                     it.copy(status = AgentStatus.LISTENING, statusDetail = detail)
                 else -> it
             }
@@ -145,10 +166,28 @@ class VoiceController(
         }
     }
 
-    fun isConversationActive(): Boolean = conversationActive
+    fun isConversationActive(): Boolean = conversationActive && !standby
+
+    private fun stayAwake() { awakeUntil = System.currentTimeMillis() + AWAKE_MS }
+
+    /** Waits for "Hey Skynomad". The conversation ends by itself after a quiet while and comes back here. */
+    fun startStandby(onFinalResult: (String) -> Unit) {
+        if (conversationActive) return
+        onFinalCallback = onFinalResult
+        conversationActive = true
+        standby = true
+        failureCount = 0
+        startListeningInternal()
+    }
+
+    fun stopStandby() {
+        if (standby) stopConversation()
+    }
 
     fun toggleListening(onFinalResult: (String) -> Unit) {
-        if (conversationActive && !sessionManager.state.value.isListening && !isSpeaking && audioManager.isMusicActive) {
+        if (standby) {
+            startConversation(onFinalResult)
+        } else if (conversationActive && !sessionManager.state.value.isListening && !isSpeaking && audioManager.isMusicActive) {
             startListeningInternal() // held back because music is playing: a tap means "listen now"
         } else if (conversationActive || sessionManager.state.value.isListening) {
             stopConversation()
@@ -160,6 +199,8 @@ class VoiceController(
     fun startConversation(onFinalResult: (String) -> Unit) {
         onFinalCallback = onFinalResult
         conversationActive = true
+        standby = false
+        wokenByVoice = false
         failureCount = 0
         sessionManager.updateState { it.copy(isConversationActive = true) }
         startListeningInternal()
@@ -167,6 +208,8 @@ class VoiceController(
 
     fun stopConversation() {
         conversationActive = false
+        standby = false
+        wokenByVoice = false
         rearmRunnable?.let { mainHandler.removeCallbacks(it) }
         rearmRunnable = null
         mainHandler.post {
@@ -192,7 +235,10 @@ class VoiceController(
         rearmRunnable?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable {
             if (!conversationActive || isSpeaking) return@Runnable
-            val waitingForAnswer = sessionManager.state.value.status == AgentStatus.CONFIRMING
+            val status = sessionManager.state.value.status
+            val waitingForAnswer = status == AgentStatus.CONFIRMING
+            val quiet = status == AgentStatus.IDLE || status == AgentStatus.LISTENING || status == AgentStatus.ERROR
+            if (wokenByVoice && quiet && heard.isEmpty() && System.currentTimeMillis() > awakeUntil) return@Runnable stopConversation()
             if (audioManager.isMusicActive && !waitingForAnswer) {
                 // Song lyrics must not become commands: check again shortly.
                 showVoiceStatus("Audio playing · tap waveform to talk")
@@ -247,8 +293,11 @@ class VoiceController(
 
             stopInternal(resetStatus = false)
 
+            // Hands-free listens for hours, so it stays on the phone wherever Android can do that.
+            val onDevice = standby && !onDeviceFailed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
             val sr = try {
-                SpeechRecognizer.createSpeechRecognizer(context)
+                if (onDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                else SpeechRecognizer.createSpeechRecognizer(context)
             } catch (e: Throwable) {
                 conversationActive = false
                 val msg = "Could not start voice engine: ${e.message ?: "error"}. Use keyboard typing."
@@ -304,6 +353,11 @@ class VoiceController(
                         return
                     }
 
+                    if (onDevice && error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                        onDeviceFailed = true
+                        return scheduleRearm(300L)
+                    }
+
                     // In continuous conversation mode only a missing permission or language ends listening.
                     if (conversationActive && settingsRepository.settings.value.continuousListening) {
                         sessionManager.updateState { it.copy(voiceAmplitude = 0f, partialTranscript = heard) }
@@ -319,6 +373,7 @@ class VoiceController(
                             SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
                             SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> if (!useDefaultLanguage) {
                                 useDefaultLanguage = true
+                                if (lastLanguage.isNotEmpty()) sessionManager.log("agent", "This phone's speech service doesn't offer Sinhala, so I'm listening in the phone's language.")
                                 scheduleRearm(300L)
                                 return
                             }
@@ -389,19 +444,26 @@ class VoiceController(
                     if (partial.isNotEmpty()) {
                         livePartial = partial
                         if (heard.isNotEmpty()) submitAfter(STILL_SPEAKING_MS)
-                        sessionManager.updateState { it.copy(partialTranscript = CommandParser.joinSpeech(heard, partial)) }
+                        if (!standby) sessionManager.updateState { it.copy(partialTranscript = CommandParser.joinSpeech(heard, partial)) }
                     }
                 }
 
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
 
+            val chosen = settingsRepository.settings.value.voiceLanguage
+            if (chosen != lastLanguage) {
+                lastLanguage = chosen
+                useDefaultLanguage = false
+            }
+            // "Hey Skynomad" is English whatever language the commands are in.
+            val language = if (standby) "en-US" else chosen.ifEmpty { Locale.getDefault().toLanguageTag() }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-                if (!useDefaultLanguage) putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                if (!useDefaultLanguage) putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L) // long commands have pauses
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
             }
@@ -456,6 +518,8 @@ class VoiceController(
             mainHandler.removeCallbacks(speechWatchdog)
             mainHandler.postDelayed(speechWatchdog, 5_000L + message.length * 120L)
             val ok = runCatching {
+                val wanted = if (SinhalaCommands.isSinhala(message)) Locale("si", "LK") else Locale.getDefault()
+                if ((tts?.isLanguageAvailable(wanted) ?: -2) >= TextToSpeech.LANG_AVAILABLE) tts?.language = wanted
                 tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "skynomad_${UUID.randomUUID()}")
             }.getOrNull()
             if (ok != TextToSpeech.SUCCESS) {
@@ -467,5 +531,6 @@ class VoiceController(
     private companion object {
         /** Safety net: if a phrase starts but the recognizer never finishes it, act on what was heard. */
         const val STILL_SPEAKING_MS = 5_000L
+        const val AWAKE_MS = 25_000L
     }
 }

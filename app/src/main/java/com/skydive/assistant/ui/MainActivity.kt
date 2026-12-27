@@ -3,6 +3,7 @@ package com.skydive.assistant.ui
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TouchApp
@@ -32,7 +34,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.skydive.assistant.SkydiveApp
+import com.skydive.assistant.data.Backup
+import com.skydive.assistant.service.Reminders
 import com.skydive.assistant.service.SkydiveOverlayService
+import kotlinx.coroutines.CompletableDeferred
+import android.widget.Toast
 import com.skydive.assistant.ui.theme.SkydiveBg
 import com.skydive.assistant.ui.theme.SkydiveBlue
 import com.skydive.assistant.ui.theme.SkydiveCyan
@@ -48,6 +54,72 @@ class MainActivity : ComponentActivity() {
 
     private val micLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshPermissions()
+    }
+
+    /** One or more ordinary permissions: from the setup list, or asked for by a running command. */
+    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refreshPermissions()
+        permissionAnswer?.let { answer ->
+            permissionAnswer = null
+            moveTaskToBack(true) // back to the app the command was working in
+            answer.complete(Unit)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        askFor(intent)
+    }
+
+    private fun askFor(intent: Intent) {
+        val wanted = intent.getStringArrayExtra(EXTRA_PERMISSIONS) ?: return
+        intent.removeExtra(EXTRA_PERMISSIONS)
+        if (permissionAnswer != null) permissionLauncher.launch(wanted)
+    }
+
+    /** Asks once; when Android won't show the question any more, opens the app's settings page instead. */
+    private fun request(vararg permissions: String) {
+        val asked = getSharedPreferences("skynomad_asked", MODE_PRIVATE)
+        if (permissions.any { asked.getBoolean(it, false) && !shouldShowRequestPermissionRationale(it) }) {
+            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
+            return
+        }
+        asked.edit().apply { permissions.forEach { putBoolean(it, true) } }.apply()
+        permissionLauncher.launch(arrayOf(*permissions))
+    }
+
+    private fun open(intent: Intent) = runCatching { startActivity(intent) }
+
+    private val backupSaver = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri ?: return@registerForActivityResult
+        val app = SkydiveApp.instance
+        val ok = runCatching {
+            contentResolver.openOutputStream(uri)!!.use { it.write(Backup.export(app.settingsRepository.settings.value, app.library.data.value).toByteArray()) }
+        }.isSuccess
+        Toast.makeText(this, if (ok) "Backup saved" else "Couldn't save the backup", Toast.LENGTH_LONG).show()
+    }
+
+    private val backupOpener = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@registerForActivityResult
+        val app = SkydiveApp.instance
+        runCatching {
+            val text = contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
+            Backup.read(text, app.settingsRepository.settings.value)
+        }.onSuccess { (settings, saved) ->
+            val hadKey = app.settingsRepository.settings.value.apiKey.isNotBlank()
+            app.settingsRepository.update { settings }
+            // Added to what is there, so restoring never loses a newer note.
+            app.library.update {
+                it.copy(
+                    notes = (it.notes + saved.notes).distinct().sortedByDescending { n -> n.at },
+                    reminders = (it.reminders + saved.reminders.filter { r -> r.at > System.currentTimeMillis() }).distinctBy { r -> r.id }.sortedBy { r -> r.at },
+                    shortcuts = it.shortcuts + saved.shortcuts,
+                    nicknames = it.nicknames + saved.nicknames
+                )
+            }
+            Reminders.scheduleAll(this)
+            Toast.makeText(this, if (hadKey && settings.apiKey.isBlank()) "Restored. The AI address changed, so enter your API key again." else "Backup restored", Toast.LENGTH_LONG).show()
+        }.onFailure { Toast.makeText(this, "That isn't a Skynomad backup", Toast.LENGTH_LONG).show() }
     }
 
     private val notifLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -66,11 +138,13 @@ class MainActivity : ComponentActivity() {
         refreshPermissions()
 
         val app = SkydiveApp.instance
+        askFor(intent)
 
         setContent {
             SkydiveTheme {
                 val state by app.sessionManager.state.collectAsState()
                 val settings by app.settingsRepository.settings.collectAsState()
+                val library by app.library.data.collectAsState()
                 var tab by remember { mutableIntStateOf(0) }
 
                 Scaffold(
@@ -80,6 +154,7 @@ class MainActivity : ComponentActivity() {
                             val items = listOf(
                                 Triple("Home", Icons.Rounded.Home, 0),
                                 Triple("Playground", Icons.Rounded.TouchApp, 1),
+                                Triple("Saved", Icons.Rounded.Bookmarks, 3),
                                 Triple("Settings", Icons.Rounded.Settings, 2)
                             )
                             items.forEach { (label, icon, idx) ->
@@ -133,6 +208,14 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onRequestWriteSettings = { PermissionHelper.openWriteSettings(this@MainActivity) },
+                                onRequestNotificationReading = { open(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+                                onRequestPeople = { request(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS) },
+                                onRequestPhotos = { request(PermissionHelper.photos) },
+                                onRequestFiles = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) open(PermissionHelper.allFilesIntent(this@MainActivity))
+                                    else request(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                },
+                                onRequestDnd = { open(Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) },
                                 onRequestVision = {
                                     val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                                     projectionLauncher.launch(mgr.createScreenCaptureIntent())
@@ -175,7 +258,15 @@ class MainActivity : ComponentActivity() {
                             2 -> SettingsScreen(
                                 settings = settings,
                                 onUpdate = { transform -> app.settingsRepository.update(transform) },
-                                onResetMemory = { app.settingsRepository.resetMemory() }
+                                onResetMemory = { app.settingsRepository.resetMemory() },
+                                onBackup = { tryPicker { backupSaver.launch("skynomad-backup.json") } },
+                                onRestore = { tryPicker { backupOpener.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) } }
+                            )
+
+                            3 -> SavedScreen(
+                                library = library,
+                                onUpdate = { transform -> app.library.update(transform) },
+                                onRemoveReminder = { Reminders.remove(this@MainActivity, it) }
                             )
                         }
                     }
@@ -191,5 +282,18 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshPermissions() {
         permissionSnapshot = PermissionHelper.snapshot(this)
+    }
+
+    /** Some phones have no file picker; that must not crash the app. */
+    private fun tryPicker(launch: () -> Unit) {
+        runCatching(launch).onFailure { Toast.makeText(this, "This phone has no file picker", Toast.LENGTH_LONG).show() }
+    }
+
+    companion object {
+        const val EXTRA_PERMISSIONS = "permissions"
+
+        /** Completed when the user has answered the permission question a command asked for. */
+        @Volatile
+        var permissionAnswer: CompletableDeferred<Unit>? = null
     }
 }

@@ -2,16 +2,26 @@ package com.skydive.assistant
 
 import android.app.Application
 import com.skydive.assistant.agent.SkydiveAgentEngine
+import com.skydive.assistant.data.Library
 import com.skydive.assistant.data.SessionManager
 import com.skydive.assistant.data.SettingsRepository
 import com.skydive.assistant.overlay.OverlayController
 import com.skydive.assistant.service.ScreenCaptureManager
+import com.skydive.assistant.service.UpdateChecker
 import com.skydive.assistant.voice.VoiceController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 class SkydiveApp : Application() {
     lateinit var settingsRepository: SettingsRepository
         private set
     lateinit var sessionManager: SessionManager
+        private set
+    lateinit var library: Library
         private set
     lateinit var screenCaptureManager: ScreenCaptureManager
         private set
@@ -27,6 +37,7 @@ class SkydiveApp : Application() {
         instance = this
         settingsRepository = SettingsRepository(this)
         sessionManager = SessionManager()
+        library = Library(this)
         screenCaptureManager = ScreenCaptureManager(this, sessionManager)
         overlayController = OverlayController(this, settingsRepository, sessionManager)
         voiceController = VoiceController(this, settingsRepository, sessionManager)
@@ -36,8 +47,19 @@ class SkydiveApp : Application() {
             sessionManager = sessionManager,
             overlayController = overlayController,
             screenCaptureManager = screenCaptureManager,
-            voiceController = voiceController
+            voiceController = voiceController,
+            library = library
         )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        // Hands-free waits for "Hey Skynomad" whenever the floating bar is open and nobody is talking to it.
+        scope.launch {
+            combine(settingsRepository.settings, sessionManager.state) { s, st -> s.wakeWord && st.isOverlayActive && !st.isConversationActive }
+                .distinctUntilChanged()
+                .collect { on ->
+                    if (on) voiceController.startStandby { agentEngine.submitPrompt(it, fromVoice = true) } else voiceController.stopStandby()
+                }
+        }
+        scope.launch(Dispatchers.IO) { UpdateChecker.daily(this@SkydiveApp) }
         overlayController.bindCallbacks(
             onSubmitPrompt = { prompt -> agentEngine.submitPrompt(prompt) },
             onToggleMic = { voiceController.toggleListening { finalText -> agentEngine.submitPrompt(finalText, fromVoice = true) } },

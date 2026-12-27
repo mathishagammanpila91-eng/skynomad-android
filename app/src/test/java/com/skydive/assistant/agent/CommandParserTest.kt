@@ -23,9 +23,9 @@ class CommandParserTest {
         "send Kasun a whatsapp message saying hello" to SendMessage("Kasun", "hello"),
         "text Kasun on what's app saying the meeting moved" to SendMessage("Kasun", "the meeting moved"),
         // Not fully understood: must go to the AI
-        "send the photo to Kasun on WhatsApp" to null,
-        "send a message to Kasun on WhatsApp" to null,
-        "send him a whatsapp message saying hi" to null,
+        "send the file to Kasun on WhatsApp" to null,
+        "send a message to Kasun on WhatsApp" to com.skydive.assistant.data.AgentAction.SendMessage("Kasun", ""),
+        "send him a whatsapp message saying hi" to com.skydive.assistant.data.AgentAction.SendMessage("", "hi"),
         "open whatsapp and open Kasun's chat and send hi and then open YouTube" to null,
         "send hi to Kasun" to null,
     )
