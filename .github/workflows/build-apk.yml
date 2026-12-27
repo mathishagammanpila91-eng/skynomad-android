@@ -43,7 +43,9 @@ jobs:
       - name: Test and build compact release APK
         run: gradle testDebugUnitTest assembleRelease --no-daemon
 
+      # Without the release key the APK has a throwaway signature and could never update an installed copy.
       - name: Upload APK artifact
+        if: env.SKYNOMAD_SIGNING != ''
         uses: actions/upload-artifact@v4
         with:
           name: Skynomad-APK

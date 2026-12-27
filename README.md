@@ -1,7 +1,8 @@
-# Skydive for Android
+# Skynomad for Android
 
-An Android app recreating the **ChatGPT Skydive** real-time voice/text computer-use experience—complete with a draggable floating overlay HUD, animated AI mouse cursor, Teach/Guide screen annotations, mid-task steering, safety confirmations, and BYOK multimodal AI support.
+A voice assistant that uses your phone for you. Say what you want, and Skynomad opens apps, searches, taps, types and scrolls with an on-screen cursor. It asks before sensitive steps such as sending a message, and you can stop or correct it at any time. Bring your own AI key for longer tasks.
 
+**Download:** get the APK from the [Releases page](https://github.com/mathishagammanpila91-eng/skynomad-android/releases/latest). Updates from there install over your current version and keep your settings (1.3.0 or later).
 
 ## New in 1.3.1
 
@@ -17,22 +18,16 @@ An Android app recreating the **ChatGPT Skydive** real-time voice/text computer-
 - **Brightness and volume**: "Reduce brightness", "Set ringtone volume to 50%". Brightness needs the *Modify system settings* permission.
 - **Signing**: releases use one permanent key. Keep the `.jks` file and its password backed up: without them no update can be installed over an existing copy.
 
-## ChatGPT Skydive Research Summary (Dec 2026)
+## Features
 
-OpenAI launched **Skydive** in the ChatGPT desktop app on **December 14, 2026** (macOS 26+) and **December 18, 2026** (Windows 10/11). Key traits studied and brought to Android:
-
-| ChatGPT Skydive Feature | Android Implementation |
-|---|---|
-| Top-center draggable floating pill HUD | `FloatingHudView` with live waveform, drag handle, minimize-to-orb, Stop & Clear controls |
-| Live animated voice waveform + Voice↔Typing toggle | `VoiceController` streaming RMS amplitude & partial transcripts + dynamic `FLAG_NOT_FOCUSABLE` text input |
-| Dedicated AI mouse cursor at adjustable speed | `SkydiveCursorView` hardware-accelerated pointer with arc motion, ribbon trail, click ripples, swipe traces, state badges & `Deliberate` / `Balanced` / `Fast` speeds |
-| On-screen Guide annotations (circles, arrows, notes with upper-left `✕`) | `AnnotationOverlayView` (100% click-through canvas) + individual dismissible note chips |
-| Customizable reply background & text colors (accessibility) | Settings customizer with live preview bubble + Obsidian / High Contrast Yellow / Light / Ocean themes |
-| Instant user takeover & mid-task steering | `SkydiveAccessibilityService` detects human taps/scrolls outside agent gestures and pauses with a `Resume` bar; new prompts cancel & steer immediately |
-| Pause before sensitive actions (send/delete/pay) | `SafetyGuard` + amber countdown confirmation bar (`Approve` / `Cancel`) |
-| Ephemeral screen/audio privacy | Frames & audio stay strictly in memory—never saved to disk |
-| `Settings → Integrations → Skydive` | Speed, cursor size, mode (`Act` / `Guide` / `Smart`), custom instructions, BYOK model, memory reset |
-| Quick launch from any app | Android **Quick Settings Tile** (`SkydiveTileService`) + foreground notification actions |
+- Draggable floating bar with a live voice waveform, typing mode, and minimise-to-orb
+- Animated AI cursor with adjustable speed and size
+- Guide mode: circles, arrows and dismissible notes that show you where to tap
+- Pauses as soon as you touch the screen, with a Resume button
+- Asks for approval before sending, deleting or paying
+- Never saves screen images or audio to disk. Your phone's speech service handles voice, and if you add an AI key, screen content is sent to the provider you choose
+- Quick Settings tile to start it from any app
+- Customisable reply colours, including high contrast
 
 ## Intelligence Modes
 
@@ -55,15 +50,20 @@ OpenAI launched **Skydive** in the ChatGPT desktop app on **December 14, 2026** 
 Open the **Playground** tab to immediately experience the real overlay and mouse cursor with no API key:
 - **Guide: Dark Mode** — draws a pulsing circle + curved arrow pointing to the Dark Mode toggle with a dismissible `✕` note.
 - **Act: Flip Switch** — glides the AI cursor onto the exact toggle coordinates and flips it.
-- **Act: Bar Chart** — mirrors OpenAI's slide demo (*"Turn this into a bar chart and put legend below"*).
+- **Act: Bar Chart** — turns a table on a sample slide into a bar chart.
 - **Safety: Send Demo** — triggers the amber review countdown before tapping `Send`.
 
 ## Build & Install
 
 ```bash
-cd /home/antigravity/SkydiveAndroid
 gradle assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Requires **Android 8.0+ (API 26+)**; tested compiling against **API 35**.
+
+## Licence
+
+[MIT](LICENSE) © 2026 Mathisha Gammanpila
+
+Skynomad is an independent project. It is not affiliated with or endorsed by OpenAI, Google, WhatsApp or any other company mentioned here.
