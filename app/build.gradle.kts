@@ -54,6 +54,8 @@ android {
         }
         debug {
             isDebuggable = true
+            // Debug builds also run on the x86 emulator used for testing.
+            ndk { abiFilters += "x86_64" }
         }
     }
 

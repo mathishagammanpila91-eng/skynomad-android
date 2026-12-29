@@ -1,0 +1,63 @@
+name: Emulator tests
+
+on:
+  push:
+    branches: [ "claude/friendly-goldberg-79a1mn" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Unit tests and 1.7.0 debug build
+        run: gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon
+
+      - name: Stand-in apps
+        run: gradle -p emulator/testapps assembleDebug --no-daemon
+
+      # The same machine builds both, so both carry the same debug key and 1.7.0 installs over 1.6.0.
+      - name: 1.6.0 debug build, for the update test
+        run: |
+          git worktree add ../old v1.6.0 2>/dev/null || git worktree add ../old 269cdb8
+          sed -i 's/abiFilters += "arm64-v8a"/abiFilters += listOf("arm64-v8a", "x86_64")/' ../old/app/build.gradle.kts
+          gradle -p ../old assembleDebug --no-daemon
+
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          script: mkdir -p shots && python3 emulator/run.py ../old/app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/app-debug.apk emulator/testapps/build/outputs/apk/*/debug/*.apk
+
+      - name: Keep screenshots and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-results
+          path: shots/

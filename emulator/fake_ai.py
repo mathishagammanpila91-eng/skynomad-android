@@ -1,0 +1,47 @@
+"""A stand-in for the online AI: it answers from a script and records everything it is sent."""
+import json
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+requests = []  # every request body, as text
+rules = []     # (substring that must be on the screen, reply)
+
+
+def reply_for(body):
+    message = body["messages"][-1]["content"]
+    text = message if isinstance(message, str) else message[0]["text"]
+    for needle, reply in rules:
+        if needle in text:
+            def number(match):
+                found = re.search(r'^(\d+) \S+ "%s"$' % re.escape(match.group(1)), text, re.M)
+                return found.group(1) if found else "999"
+            return re.sub(r"\{([^}]+)\}", number, reply)
+    return "done"
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        requests.append(raw)
+        body = json.loads(raw)
+        answer = reply_for(body) + "\n"
+        if body.get("stream"):
+            out = "data: " + json.dumps({"choices": [{"delta": {"content": answer}}]}) + "\n\ndata: [DONE]\n\n"
+            kind = "text/event-stream"
+        else:
+            out = json.dumps({"choices": [{"message": {"content": "no"}}]})
+            kind = "application/json"
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(out.encode())))
+        self.end_headers()
+        self.wfile.write(out.encode())
+
+    def log_message(self, *args):
+        pass
+
+
+def start(port=8765):
+    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
