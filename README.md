@@ -1,3 +1,14 @@
+<p align="center">
+  <img src="docs/banner.svg" alt="Skynomad. Say it. Your phone does it." width="720">
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-brightgreen"></a>
+  <a href="https://github.com/mathishagammanpila91-eng/skynomad-android/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/mathishagammanpila91-eng/skynomad-android"></a>
+  <img alt="Android 8 or later" src="https://img.shields.io/badge/android-8%2B-3ddc84">
+  <img alt="Kotlin" src="https://img.shields.io/badge/built%20with-Kotlin-7f52ff">
+</p>
+
 # Skynomad for Android
 
 A voice assistant that uses your phone for you. Say what you want, and Skynomad opens apps, searches, taps, types and scrolls with an on-screen cursor. It asks before sensitive steps such as sending a message, and you can stop or correct it at any time. Bring your own AI key for longer tasks.
@@ -84,6 +95,6 @@ Requires **Android 8.0+ (API 26+)**; tested compiling against **API 35**.
 
 ## Licence
 
-[MIT](LICENSE) © 2026 Mathisha Gammanpila
+[Apache 2.0](LICENSE) © 2026 Mathisha Gammanpila. Contributions are welcome under the same licence.
 
 Skynomad is an independent project. It is not affiliated with or endorsed by OpenAI, Google, WhatsApp or any other company mentioned here.
