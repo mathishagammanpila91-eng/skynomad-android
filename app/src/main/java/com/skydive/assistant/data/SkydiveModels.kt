@@ -144,8 +144,13 @@ data class SkydiveSettings(
     val keepLocalTranscript: Boolean = true,
     val voiceLanguage: String = "", // empty = the phone's language
     val wakeWord: Boolean = false,
-    val turbo: Boolean = false // skip the cursor glide
+    val turbo: Boolean = false, // skip the cursor glide
+    val strength: String = "AUTO", // a Strength name
+    val whisper: Boolean = false, // listen with Whisper once its model is downloaded
+    val effort: String = "" // how hard the model thinks; set per request, never saved
 ) {
+    val onOpenRouter: Boolean get() = "openrouter.ai" in baseUrl
+
     /** A key is set, or the model runs locally and needs none. */
     val aiReady: Boolean
         get() = apiKey.isNotBlank() || listOf("127.0.0.1", "10.0.2.2", "localhost").any { it in baseUrl }

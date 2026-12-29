@@ -22,8 +22,8 @@ android {
         applicationId = "com.skydive.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.5.0"
+        versionCode = 8
+        versionName = "1.6.0"
 
         // The on-phone model runtime is large: ship it for real phones only.
         ndk { abiFilters += "arm64-v8a" }
@@ -96,6 +96,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
+    implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.4")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")

@@ -24,6 +24,7 @@ object Backup {
             put("keepTranscript", s.keepLocalTranscript)
             put("voiceLanguage", s.voiceLanguage)
             put("wakeWord", s.wakeWord)
+            put("strength", s.strength)
         })
         put("library", Library.toJson(d, everything = false))
     }.toString(2)
@@ -53,7 +54,8 @@ object Backup {
             modelName = o.optString("modelName", now.modelName),
             keepLocalTranscript = o.optBoolean("keepTranscript", now.keepLocalTranscript),
             voiceLanguage = o.optString("voiceLanguage", now.voiceLanguage),
-            wakeWord = o.optBoolean("wakeWord", now.wakeWord)
+            wakeWord = o.optBoolean("wakeWord", now.wakeWord),
+            strength = o.optString("strength", now.strength)
         )
         return settings to Library.fromJson(root.optJSONObject("library") ?: JSONObject())
     }

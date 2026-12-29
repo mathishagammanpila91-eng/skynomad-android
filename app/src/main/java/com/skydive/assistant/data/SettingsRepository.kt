@@ -42,7 +42,9 @@ class SettingsRepository(context: Context) {
             keepLocalTranscript = prefs.getBoolean("keep_transcript", true),
             voiceLanguage = prefs.getString("voice_language", "") ?: "",
             wakeWord = prefs.getBoolean("wake_word", false),
-            turbo = prefs.getBoolean("turbo", false)
+            turbo = prefs.getBoolean("turbo", false),
+            strength = prefs.getString("strength", "AUTO") ?: "AUTO",
+            whisper = prefs.getBoolean("whisper", false)
         )
     }
 
@@ -70,6 +72,8 @@ class SettingsRepository(context: Context) {
             .putString("voice_language", next.voiceLanguage)
             .putBoolean("wake_word", next.wakeWord)
             .putBoolean("turbo", next.turbo)
+            .putString("strength", next.strength)
+            .putBoolean("whisper", next.whisper)
             .apply()
     }
 

@@ -80,7 +80,7 @@ class CommandParserTest {
         }
         assertEquals(listOf(2_500L, 1_200L, 4_000L, 1_200L), waits)
         assertEquals(YouTube("Umbrella Rihanna", false), CommandParser.parse(heard))
-        assertEquals(1_200L, CommandParser.pauseAllowanceMs("scroll down"))
+        assertEquals(250L, CommandParser.pauseAllowanceMs("scroll down"))
         assertEquals(4_000L, CommandParser.pauseAllowanceMs("Go to YouTube and search for a video."))
     }
 

@@ -299,6 +299,9 @@ object CommandParser {
     private val unfinished = rx("""(?:^|.*\s)(?:and|then|to|into|for|from|by|of|in|on|with|the|a|an|my|called|named|titled|saying|says|search|find|play|open|send|type|write|message|video|song)""")
     private val onlyOpens = rx("""^$OPEN\S+(?:\s+\S+)?$""")
 
+    /** Commands that are never the start of a longer one. */
+    private val short = rx("""(?:(?:tap|press)\s+\d+|scroll (?:up|down)|go (?:back|home)|again|a little more|show numbers)""")
+
     fun joinSpeech(before: String, next: String) = "${before.trim()} ${next.trim()}".trim()
 
     /** How long to wait for more speech: longest when the sentence clearly isn't finished. */
@@ -306,6 +309,7 @@ object CommandParser {
         unfinished.matches(bare(heard)) -> 4_000L
         parse(heard) is AgentAction.OpenChat -> 3_000L // "…and tell her I'll be late" usually follows
         onlyOpens.matches(bare(heard)) -> 2_500L // "go to YouTube" is usually followed by "and search ..."
+        short.matches(bare(heard)) -> 250L
         else -> 1_200L
     }
 

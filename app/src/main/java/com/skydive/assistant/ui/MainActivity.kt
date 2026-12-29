@@ -108,6 +108,29 @@ class MainActivity : ComponentActivity() {
         modelStatus = if (model.available()) "Ready (${model.sizeMb()} MB)" else "No model yet"
     }
 
+    private var whisperStatus by mutableStateOf("")
+
+    private fun showWhisperStatus() {
+        if (!whisperStatus.startsWith("Downloading")) whisperStatus = if (SkydiveApp.instance.voiceController.ear.ready()) "Downloaded" else "Not downloaded"
+    }
+
+    private fun downloadWhisper() {
+        if (whisperStatus.startsWith("Downloading")) return
+        if (getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered) {
+            Toast.makeText(this, "Connect to Wi-Fi first: the download is about 375 MB.", Toast.LENGTH_LONG).show()
+            return
+        }
+        whisperStatus = "Downloading… keep Skynomad open"
+        lifecycleScope.launch {
+            val app = SkydiveApp.instance
+            val ok = app.voiceController.ear.download { p -> whisperStatus = "Downloading… $p%" }
+            whisperStatus = ""
+            showWhisperStatus()
+            if (ok) app.settingsRepository.update { it.copy(whisper = true) }
+            else Toast.makeText(this@MainActivity, "The download didn't finish. Tap Download to try again.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private val modelOpener = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@registerForActivityResult
         modelStatus = "Copying the model. This can take a few minutes."
@@ -160,6 +183,7 @@ class MainActivity : ComponentActivity() {
         askFor(intent)
 
         showModelStatus()
+        showWhisperStatus()
         setContent {
             SkydiveTheme {
                 val state by app.sessionManager.state.collectAsState()
@@ -288,6 +312,13 @@ class MainActivity : ComponentActivity() {
                                         app.agentEngine.localModel.remove()
                                         showModelStatus()
                                     }
+                                },
+                                whisperStatus = whisperStatus,
+                                onDownloadWhisper = { downloadWhisper() },
+                                onRemoveWhisper = {
+                                    app.voiceController.ear.remove()
+                                    whisperStatus = ""
+                                    showWhisperStatus()
                                 }
                             )
 

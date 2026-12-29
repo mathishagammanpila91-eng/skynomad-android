@@ -1,5 +1,6 @@
 package com.skydive.assistant.agent
 
+import android.net.ConnectivityManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -414,8 +415,8 @@ class SkydiveAgentEngine(
         }
         hideNumbers()
 
-        // Second in line: the phone's own model. It only gets the first try at a task.
-        if (!skipLocal && tryLocalModel(goal, settings)) return
+        // The phone's own model is slow, so it only steps in when the online AI can't be used.
+        if (!skipLocal && useLocal(settings) && tryLocalModel(goal, settings)) return
         if (!settings.aiReady) {
             return finishTask("The model on this phone couldn't do that. Add an API key to let the online AI try.", unfinished = goal)
         }
@@ -423,6 +424,7 @@ class SkydiveAgentEngine(
         val startedAt = System.currentTimeMillis()
         val stuck = StuckDetector()
         var idleTurns = 0
+        var struggling = false
         var fullList = false
         var zoom: Pair<Float, Float>? = null
         for (step in 1..MAX_STEPS) {
@@ -432,8 +434,9 @@ class SkydiveAgentEngine(
             val a11y = SkydiveAccessibilityService.instance
             val (w, h) = overlayController.getDisplaySize()
             val nodes = a11y?.snapshotScreenNodes() ?: emptyList()
+            val model = ModelPicker.apply(settings, goal, struggling)
             sessionManager.updateState {
-                it.copy(status = AgentStatus.THINKING, statusDetail = "Step $step · ${settings.modelName}")
+                it.copy(status = AgentStatus.THINKING, statusDetail = "Step $step · ${model.modelName}")
             }
             val image = if (settings.useVisionWhenAvailable) screenCaptureManager.captureJpegBase64(zoom = zoom) else null
             zoom = null
@@ -450,7 +453,7 @@ class SkydiveAgentEngine(
             try {
                 while (true) {
                     try {
-                        visionClient.planLines(settings, goal, elementList(nodes, fullList), image, stepHistory, a11y?.getActivePackageName().orEmpty())
+                        visionClient.planLines(model, goal, elementList(nodes, fullList), image, stepHistory, a11y?.getActivePackageName().orEmpty())
                             .collect { raw ->
                                 if (summary != null || more) return@collect
                                 val line = LineCommands.parse(raw, screen) ?: return@collect
@@ -492,6 +495,7 @@ class SkydiveAgentEngine(
             } catch (e: StepFailed) {
                 if (!e.tryAi) return finishTask(e.message.orEmpty())
                 stepHistory.add("FAILED: ${e.message}")
+                struggling = true
                 continue
             }
 
@@ -505,6 +509,7 @@ class SkydiveAgentEngine(
             }
             if (zoom != null) continue
             if (done.isEmpty()) {
+                struggling = true
                 if (++idleTurns >= 2) return finishIdle("I couldn't work out the next step.")
                 stepHistory.add("No usable command was given. Write commands only, one per line.")
                 continue
@@ -515,6 +520,7 @@ class SkydiveAgentEngine(
             val repeats = stuck.repeats(before, done)
             if (repeats >= 3) return finishTask("I'm stuck: the same step keeps having no effect.", unfinished = goal)
             val changed = waitForSettledScreen() != before
+            if (!changed) struggling = true
             stepHistory.add(if (changed) "-> the screen changed" else "-> the screen did NOT change")
             if (repeats > 0) stepHistory.add("This was already tried on the same screen. Try a different way.")
             // A yes/no question costs far less than another full round of planning.
@@ -584,13 +590,17 @@ class SkydiveAgentEngine(
             speakReply = false
         )
 
+    /** No key, or no network at all. */
+    private fun useLocal(settings: SkydiveSettings): Boolean =
+        !settings.aiReady || context.getSystemService(ConnectivityManager::class.java)?.activeNetwork == null
+
     private suspend fun isGoalDone(goal: String): Boolean {
         val nodes = SkydiveAccessibilityService.instance?.snapshotScreenNodes() ?: return false
         val question = "Goal: $goal\nSteps taken:\n${stepHistory.takeLast(6).joinToString("\n")}\nScreen now:\n${elementList(nodes, false)}\n" +
             "Is the whole goal completely done? Answer yes or no. If unsure, answer no."
         val settings = settingsRepository.settings.value
-        val answer = localModel.ask(question)
-            ?: if (settings.aiReady) visionClient.complete(settings, "Answer with one word: yes or no.", question).getOrNull() else null
+        val answer = if (useLocal(settings)) localModel.ask(question)
+            else visionClient.complete(ModelPicker.apply(settings, goal, fixed = Strength.LIGHT), "Answer with one word: yes or no.", question).getOrNull()
         return answer?.trim()?.startsWith("yes", ignoreCase = true) == true
     }
 
@@ -721,7 +731,7 @@ class SkydiveAgentEngine(
         val speed = settingsRepository.settings.value.actionSpeed
         val a11y = SkydiveAccessibilityService.instance
         val accent = settingsRepository.settings.value.cursorColor
-        val turbo = settingsRepository.settings.value.turbo
+        val turbo = settingsRepository.settings.value.let { it.turbo || !it.alwaysShowCursor }
         if (action is AgentAction.Swipe || action is AgentAction.SetLevel) {
             nudge = action
             nudgeAt = System.currentTimeMillis()
@@ -1202,7 +1212,7 @@ class SkydiveAgentEngine(
     }
 
     private suspend fun moveCursorAwait(x: Float, y: Float, durationMs: Long, label: String) {
-        if (settingsRepository.settings.value.turbo) return
+        if (settingsRepository.settings.value.let { it.turbo || !it.alwaysShowCursor }) return
         suspendCancellableCoroutine { cont ->
             overlayController.moveCursor(x, y, durationMs, label) {
                 if (cont.isActive) cont.resume(Unit)

@@ -15,6 +15,14 @@ A voice assistant that uses your phone for you. Say what you want, and Skynomad 
 
 **Download:** get the APK from the [Releases page](https://github.com/mathishagammanpila91-eng/skynomad-android/releases/latest). Updates from there install over your current version and keep your settings (1.3.0 or later).
 
+## New in 1.6
+
+- **Faster steps**: the online AI is told to think less, and Gemma is used only with no internet or no key.
+- **Model strength**: with OpenRouter, Auto picks a light or strong model for each task. Choose "My model" to keep your own.
+- **Better voice**: uses your contact and app names, and answers short commands sooner.
+- **Whisper**: an optional on-phone speech model, downloaded once from Settings (about 375 MB).
+- **Fixes**: tapping the selected provider no longer resets the model name.
+
 ## New in 1.5
 
 Skynomad now tries three things in order: its own rules on the phone, then a Gemma model on the phone, then the online AI.

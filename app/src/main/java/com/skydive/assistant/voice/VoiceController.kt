@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.ContactsContract
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -56,6 +57,13 @@ class VoiceController(
     private var awakeUntil = 0L
     private var onDeviceFailed = false
     private var rearmRunnable: Runnable? = null
+
+    val ear = WhisperEar(context)
+    private var whisperFailed = false
+
+    /** Contact and app names, so the recognizer is more likely to hear them right. */
+    @Volatile private var names: List<String> = emptyList()
+    private var namesLoadedAt = 0L
 
     /** Phrases of the current command so far, and the live text of the phrase being spoken now. */
     private var heard = ""
@@ -291,6 +299,12 @@ class VoiceController(
             }
 
             stopInternal(resetStatus = false)
+            loadNames()
+
+            if (!standby && !whisperFailed && settingsRepository.settings.value.whisper && ear.ready()) {
+                listenWithWhisper()
+                return@post
+            }
 
             // Hands-free listens for hours, so it stays on the phone wherever Android can do that.
             val onDevice = standby && !onDeviceFailed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
@@ -422,7 +436,7 @@ class VoiceController(
                     if (recognizer !== sr) return
                     failureCount = 0
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val text = matches?.firstOrNull()?.trim().orEmpty()
+                    val text = VoiceMatch.best(matches.orEmpty(), names)
                     val phrase = text.ifEmpty { livePartial }
 
                     livePartial = ""
@@ -449,7 +463,8 @@ class VoiceController(
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
 
-            val chosen = settingsRepository.settings.value.voiceLanguage
+            // Sinhala was removed in 1.5: a phone that had it selected goes back to its own language.
+            val chosen = settingsRepository.settings.value.voiceLanguage.takeUnless { it.startsWith("si") }.orEmpty()
             if (chosen != lastLanguage) {
                 lastLanguage = chosen
                 useDefaultLanguage = false
@@ -462,8 +477,11 @@ class VoiceController(
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
                 if (!useDefaultLanguage) putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L) // long commands have pauses
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L) // longer pauses are joined by onPhrase
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && names.isNotEmpty()) {
+                    putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(names.take(500)))
+                }
             }
 
             recognizer = sr
@@ -481,8 +499,54 @@ class VoiceController(
         }
     }
 
+    private fun listenWithWhisper() {
+        val chosen = settingsRepository.settings.value.voiceLanguage.takeUnless { it.startsWith("si") }.orEmpty()
+        val language = chosen.ifEmpty { Locale.getDefault().toLanguageTag() }.substringBefore('-')
+        sessionManager.updateState { it.copy(isListening = true, partialTranscript = heard) }
+        showVoiceStatus(if (heard.isEmpty()) "Listening… speak naturally" else "Go on, I'm listening…")
+        ear.listen(
+            language,
+            onSpeech = { mainHandler.post { mainHandler.removeCallbacks(submitHeard); showVoiceStatus("Hearing you…") } },
+            onLevel = { level -> sessionManager.updateState { it.copy(voiceAmplitude = level) } },
+            onThinking = { mainHandler.post { showVoiceStatus("Working out the words…") } },
+            onText = { text ->
+                mainHandler.post {
+                    stopInternal(resetStatus = false)
+                    when {
+                        text == null -> { whisperFailed = true; scheduleRearm(300L) } // the phone's recognizer takes over
+                        text.isNotEmpty() -> onPhrase(text)
+                        heard.isNotEmpty() -> submitAfter(0L)
+                        else -> scheduleRearm(100L)
+                    }
+                }
+            }
+        )
+    }
+
+    private fun loadNames() {
+        if (System.currentTimeMillis() - namesLoadedAt < 600_000L) return
+        namesLoadedAt = System.currentTimeMillis()
+        Thread {
+            val found = LinkedHashSet<String>()
+            runCatching {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+                    context.contentResolver.query(ContactsContract.Contacts.CONTENT_URI, arrayOf(ContactsContract.Contacts.DISPLAY_NAME), null, null, null)?.use { c ->
+                        while (c.moveToNext()) c.getString(0)?.let { found.add(it) }
+                    }
+                }
+            }
+            runCatching {
+                val pm = context.packageManager
+                val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                pm.queryIntentActivities(launcher, 0).forEach { found.add(it.loadLabel(pm).toString()) }
+            }
+            names = found.toList()
+        }.start()
+    }
+
     private fun stopInternal(resetStatus: Boolean) {
         mainHandler.removeCallbacks(listenWatchdog)
+        ear.stop()
         val sr = recognizer
         recognizer = null
         // A listening flag left on here would block every later re-arm.

@@ -1,3 +1,4 @@
 -keep class com.skydive.assistant.** { *; }
+-keep class com.k2fsa.sherpa.onnx.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**

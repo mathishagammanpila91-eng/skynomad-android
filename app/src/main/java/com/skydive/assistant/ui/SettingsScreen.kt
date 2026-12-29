@@ -1,5 +1,6 @@
 package com.skydive.assistant.ui
 
+import com.skydive.assistant.agent.Strength
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,7 +62,10 @@ fun SettingsScreen(
     onRestore: () -> Unit,
     modelStatus: String,
     onPickModel: () -> Unit,
-    onRemoveModel: () -> Unit
+    onRemoveModel: () -> Unit,
+    whisperStatus: String,
+    onDownloadWhisper: () -> Unit,
+    onRemoveWhisper: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -161,6 +165,17 @@ fun SettingsScreen(
         }
 
         item {
+            SettingsCard("Better voice (Whisper)", "Writes out what you say on the phone itself. About 375 MB, downloaded once over Wi-Fi.") {
+                Text(whisperStatus, color = SkydiveText, fontSize = 13.sp)
+                ToggleRow("Listen with Whisper", settings.whisper) { v -> onUpdate { it.copy(whisper = v) } }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onDownloadWhisper) { Text("Download", color = SkydiveCyan) }
+                    TextButton(onClick = onRemoveWhisper) { Text("Remove", color = SkydiveMuted) }
+                }
+            }
+        }
+
+        item {
             SettingsCard("Backup", "Settings, notes, reminders, shortcuts and nicknames in one file.") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onBackup, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, SkydiveBorder)) { Text("Save backup", color = SkydiveText) }
@@ -234,7 +249,7 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = settings.provider == p,
                                 onClick = {
-                                    onUpdate {
+                                    if (settings.provider != p) onUpdate {
                                         it.copy(provider = p, baseUrl = p.defaultBaseUrl, modelName = p.defaultModel)
                                     }
                                 },
@@ -247,7 +262,7 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = settings.provider == p,
                                 onClick = {
-                                    onUpdate {
+                                    if (settings.provider != p) onUpdate {
                                         it.copy(provider = p, baseUrl = p.defaultBaseUrl, modelName = p.defaultModel)
                                     }
                                 },
@@ -267,6 +282,20 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
+                if (settings.onOpenRouter) {
+                    Text("Model strength. Auto picks one for each task.", color = SkydiveMuted, fontSize = 12.sp)
+                    Strength.entries.chunked(3).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            row.forEach { s ->
+                                FilterChip(
+                                    selected = settings.strength == s.name,
+                                    onClick = { onUpdate { it.copy(strength = s.name) } },
+                                    label = { Text(s.label, fontSize = 11.5.sp) }
+                                )
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = settings.modelName,
                     onValueChange = { v -> onUpdate { it.copy(modelName = v) } },
@@ -275,6 +304,24 @@ fun SettingsScreen(
                     colors = fieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (settings.onOpenRouter) {
+                    Text("For \"My model\", type a name or tap one.", color = SkydiveMuted, fontSize = 12.sp)
+                    // ponytail: fixed list, checked on OpenRouter 2026-12-29; fetch /models if it goes stale too often.
+                    listOf(
+                        "moonshotai/kimi-k3.2-flash",
+                        "deepseek/deepseek-v4.1-flash",
+                        "qwen/qwen3.8-flash",
+                        "anthropic/claude-haiku-5.5",
+                        "openai/gpt-6-luna",
+                        "google/gemini-3.1-flash-lite"
+                    ).forEach { model ->
+                        FilterChip(
+                            selected = settings.modelName == model,
+                            onClick = { onUpdate { it.copy(modelName = model, strength = Strength.MINE.name) } },
+                            label = { Text(model, fontSize = 11.5.sp) }
+                        )
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = settings.apiKey,
