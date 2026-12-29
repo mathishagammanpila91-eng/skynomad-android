@@ -15,6 +15,20 @@ A voice assistant that uses your phone for you. Say what you want, and Skynomad 
 
 **Download:** get the APK from the [Releases page](https://github.com/mathishagammanpila91-eng/skynomad-android/releases/latest). Updates from there install over your current version and keep your settings (1.3.0 or later).
 
+## New in 1.7: safety and control
+
+- **Your choice for every app** (Settings > Apps Skynomad may use): *Always allow*, *Ask every time* or *Don't allow*. New apps start on *Ask every time*, which asks once per task. Sending, paying and deleting still ask, whatever you choose.
+- **Banks, wallets and password apps** start on *Don't allow*. Skynomad won't open them, touch them, read them, take pictures of them or pass their notifications to any AI, and it stops if one appears mid-task. They're recognised by name, so **check the list once** and add any it missed.
+- **Bank alerts and one-time codes** in messages and notifications are never read out or sent to an AI.
+- **Only the apps your words need**: "Message Kasun on WhatsApp" means WhatsApp. For any other app it asks first. Text on the screen or in a message can't add one.
+- **Sign-ins and payments are yours**: at a password, code, card or final payment step it stops and waits. It reads and captures nothing until you say "continue".
+- **More buttons ask first**, including Pay, Buy, Confirm, Place order, Book, Subscribe, Post, Remove, Clear all data, Log out and Call.
+- **No false "Done"**: if the phone rejects a tap, Skynomad says so.
+- **API key encrypted** with Android Keystore. An existing key is moved across for you. Unencrypted `http` works only for an AI on your own phone or home network.
+- **Progress chip** with a Stop button while a task runs (a live chip on phones that support it, otherwise an ordinary notification).
+
+These are rules in the app's code, not instructions to the AI. They have limits: a bank's *website* in a browser isn't recognised as a bank app, icon-only buttons have no words to check, and pictures you already saved are ordinary pictures.
+
 ## New in 1.6
 
 - **Faster steps**: the online AI is told to think less, and Gemma is used only with no internet or no key.
@@ -74,7 +88,7 @@ Each optional permission is asked for only when a command needs it. Skynomad nev
 - Animated AI cursor with adjustable speed and size
 - Guide mode: circles, arrows and dismissible notes that show you where to tap
 - Pauses as soon as you touch the screen, with a Resume button
-- Asks for approval before sending, deleting or paying
+- Asks for approval before sending, deleting or paying, and hands sign-ins and payments to you
 - Never saves screen images or audio to disk. Your phone's speech service handles voice, and if you add an AI key, screen content is sent to the provider you choose
 - Quick Settings tile to start it from any app
 - Customisable reply colours, including high contrast
@@ -111,6 +125,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Requires **Android 8.0+ (API 26+)**; tested compiling against **API 35**.
+
+Unit tests: `gradle testDebugUnitTest`. Emulator tests (`emulator/run.py`, run by the *Emulator tests* workflow) use made-up bank, shop, login, chat and mail apps and a scripted stand-in for the AI.
 
 ## Licence
 
