@@ -7,7 +7,7 @@ object SensitiveText {
     private fun rx(s: String) = Regex(s, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
     private val codeWords = rx("\\b(otp|one[- ]?time|verification code|security code|auth(entication)? code|passcode|login code|confirmation code|your code|code is|pin is)\\b")
-    private val digits = Regex("(?<![\\d.,])\\d{4,8}(?![\\d.,])|\\b\\d{3}[- ]\\d{3}\\b")
+    private val digits = Regex("(?<![\\d.,])\\d{4,8}(?![.,]?\\d)|\\b\\d{3}[- ]\\d{3}\\b")
     private val isYourCode = rx("\\b\\d{4,8}\\b is (your|the) .{0,30}(code|otp|pin|password)")
 
     private val account = rx("\\b(a/c|acct|account|acc\\.? ?no|card)\\b")
