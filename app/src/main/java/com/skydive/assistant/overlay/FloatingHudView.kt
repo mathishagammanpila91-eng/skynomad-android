@@ -90,6 +90,7 @@ class FloatingHudView(
     private val cancelSafetyBtn: TextView
 
     private val takeoverBar: LinearLayout
+    private val takeoverText: TextView
     private val resumeBtn: TextView
     private val stopTakeoverBtn: TextView
 
@@ -284,7 +285,7 @@ class FloatingHudView(
                 topMargin = dp(8)
             }
         }
-        val takeoverLabel = TextView(context).apply {
+        takeoverText = TextView(context).apply {
             text = "You took over  "
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -296,7 +297,7 @@ class FloatingHudView(
         stopTakeoverBtn = makeChip("End", 0x33FFFFFF, Color.WHITE).apply {
             setOnClickListener { onStopTask() }
         }
-        takeoverBar.addView(takeoverLabel)
+        takeoverBar.addView(takeoverText)
         takeoverBar.addView(resumeBtn)
         takeoverBar.addView(stopTakeoverBtn)
 
@@ -436,6 +437,7 @@ class FloatingHudView(
 
         // Takeover banner
         takeoverBar.visibility = if (state.status == AgentStatus.PAUSED_BY_USER) View.VISIBLE else View.GONE
+        takeoverText.text = if (state.statusDetail == "Needs you") "Needs you  " else "You took over  "
 
         // Reply / transcript bubble with user-customizable colors
         replyCard.background = roundedBg(settings.overlayBgColor, Color.argb(95, Color.red(accent), Color.green(accent), Color.blue(accent)), dp(18))

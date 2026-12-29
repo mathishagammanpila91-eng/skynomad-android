@@ -112,12 +112,18 @@ class ScreenCaptureManager(
             if (a11yBmp != null) {
                 return encodeScaledJpeg(a11yBmp, maxWidth, quality, zoom).also { a11yBmp.recycle() }
             }
+            return null
         }
+
+        // Without Accessibility there is no telling which app is in front, so nothing is captured.
+        if (a11y == null || !a11y.mayCapture()) return null
 
         // Fallback to active MediaProjection frame
         val reader = imageReader ?: return null
         val image = runCatching { reader.acquireLatestImage() }.getOrNull() ?: return null
         return try {
+            // An old frame may still show a blocked app the user has since left.
+            if (image.timestamp <= a11y.privateSeenAtNanos || !a11y.mayCapture()) return null
             val plane = image.planes[0]
             val buffer = plane.buffer
             val pixelStride = plane.pixelStride

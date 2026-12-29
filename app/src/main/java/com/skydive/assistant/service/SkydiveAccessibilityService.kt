@@ -15,6 +15,9 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.skydive.assistant.SkydiveApp
 import com.skydive.assistant.data.ScreenNode
+import com.skydive.assistant.safety.AppRules
+import com.skydive.assistant.safety.HandOver
+import com.skydive.assistant.safety.SensitiveText
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
@@ -30,6 +33,43 @@ class SkydiveAccessibilityService : AccessibilityService() {
     private var lastAgentTap: Triple<Long, Int, Int>? = null
 
     var onUserTakeoverDetected: (() -> Unit)? = null
+
+    /** Told the moment a "Don't allow" app shows up, so a running task can stop. */
+    var onBlockedApp: ((String) -> Unit)? = null
+
+    private val rules: AppRules get() = SkydiveApp.instance.appRules
+
+    /** When a "Don't allow" app or a hidden message was last on screen: older capture frames are thrown away. */
+    @Volatile
+    var privateSeenAtNanos: Long = 0L
+        private set
+
+    private fun appWindows() = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+
+    /** The name of a "Don't allow" app that is visible anywhere, split screen included, or null. */
+    fun blockedApp(): String? {
+        val packages = appWindows().mapNotNull { it.root?.packageName?.toString() } + listOfNotNull(rootInActiveWindow?.packageName?.toString())
+        val blocked = packages.firstOrNull { it != packageName && rules.isBlocked(it) } ?: return null
+        privateSeenAtNanos = System.nanoTime()
+        return rules.label(blocked)
+    }
+
+    /**
+     * A notification shade or pop-up is showing and it might hold a blocked app's notification. Without
+     * notification access there is no telling what is in it, so it counts as private.
+     */
+    private fun privatePanel(): Boolean {
+        val screenHeight = resources.displayMetrics.heightPixels
+        val panel = windows.any { w ->
+            w.type == AccessibilityWindowInfo.TYPE_SYSTEM && w.root?.packageName == "com.android.systemui" &&
+                Rect().also { w.getBoundsInScreen(it) }.height() > screenHeight * 0.12f
+        }
+        if (!panel) return false
+        return NotificationReader.instance?.hasPrivate() ?: true
+    }
+
+    /** True while nothing on the screen may be read, captured or touched. */
+    private fun offLimits(): Boolean = handsOff || blockedApp() != null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -47,10 +87,17 @@ class SkydiveAccessibilityService : AccessibilityService() {
         // Never treat our own overlay taps as user takeover
         if (pkg == packageName) return
 
+        val type = event.eventType
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            val listener = onBlockedApp
+            if (listener != null && pkg.isNotEmpty() && rules.isBlocked(pkg)) blockedApp()?.let { listener(it) }
+        }
+        // Waiting for the user to sign in or pay: their taps are not looked at.
+        if (handsOff) return
+
         val now = System.currentTimeMillis()
         if (now < suppressTakeoverUntilMs) return
 
-        val type = event.eventType
         if (type == AccessibilityEvent.TYPE_VIEW_CLICKED ||
             type == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START
         ) {
@@ -91,6 +138,8 @@ class SkydiveAccessibilityService : AccessibilityService() {
     fun snapshotScreenNodes(maxNodes: Int = 140): List<ScreenNode> {
         val out = ArrayList<ScreenNode>(maxNodes)
         val roots = ArrayList<AccessibilityNodeInfo>()
+        if (offLimits()) return out
+        if (appRoot()?.packageName == "com.android.systemui" && privatePanel()) return out
 
         val activeRoot = appRoot()
         if (activeRoot != null) roots.add(activeRoot)
@@ -126,11 +175,17 @@ class SkydiveAccessibilityService : AccessibilityService() {
             val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 node.hintText?.toString()?.trim().orEmpty()
             } else ""
-            val label = when {
+            var label = when {
                 text.isNotEmpty() -> text
                 desc.isNotEmpty() -> desc
                 hint.isNotEmpty() -> hint
                 else -> ""
+            }
+            // What was typed into a password, code or card field is never read.
+            if (node.isEditable && HandOver.secret(node.isPassword, "$hint $desc ${node.viewIdResourceName.orEmpty()}")) label = hint.ifEmpty { desc }
+            if (!node.isEditable && SensitiveText.looksSensitive(label)) {
+                label = SensitiveText.HIDDEN
+                privateSeenAtNanos = System.nanoTime()
             }
 
             val interactive = node.isClickable || node.isEditable || node.isCheckable || node.isScrollable
@@ -150,7 +205,9 @@ class SkydiveAccessibilityService : AccessibilityService() {
                         editable = node.isEditable,
                         scrollable = node.isScrollable,
                         checkable = node.isCheckable,
-                        checked = node.isChecked
+                        checked = node.isChecked,
+                        password = node.isPassword,
+                        hint = hint.take(MAX_LABEL)
                     )
                 )
             }
@@ -171,9 +228,10 @@ class SkydiveAccessibilityService : AccessibilityService() {
     /** All readable text of the app in front, top to bottom, at full length. */
     fun readText(): List<String> {
         val out = ArrayList<String>()
+        if (offLimits() || (appRoot()?.packageName == "com.android.systemui" && privatePanel())) return out
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 40 || out.size > 600 || !node.isVisibleToUser || node.isPassword) return
-            (node.text ?: node.contentDescription)?.toString()?.trim()?.takeIf { it.length > 1 && !node.isEditable }?.let { if (out.lastOrNull() != it) out.add(it) }
+            (node.text ?: node.contentDescription)?.toString()?.trim()?.takeIf { it.length > 1 && !node.isEditable && !SensitiveText.looksSensitive(it) }?.let { if (out.lastOrNull() != it) out.add(it) }
             for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
         }
         walk(appRoot(), 0)
@@ -191,7 +249,10 @@ class SkydiveAccessibilityService : AccessibilityService() {
 
     suspend fun performTap(x: Float, y: Float, durationMs: Long = 65L): Boolean {
         // Granting permissions and installing apps is for the user's own finger, whatever a command or the AI says.
-        if (getActivePackageName().let { "permissioncontroller" in it || "packageinstaller" in it }) return false
+        val front = getActivePackageName()
+        if ("permissioncontroller" in front || "packageinstaller" in front) return false
+        if (offLimits() || onOwnSettings(front) || isBlockedIcon(front, x.toInt(), y.toInt())) return false
+        if (refuseForTest?.invoke() == true) return false
         markAgentGestureWindow(durationMs)
         lastAgentTap = Triple(System.currentTimeMillis(), x.toInt(), y.toInt())
         val path = Path().apply { moveTo(x, y) }
@@ -200,7 +261,19 @@ class SkydiveAccessibilityService : AccessibilityService() {
         return dispatchGestureAwait(gesture)
     }
 
+    /** Skynomad never changes its own safety settings. */
+    private fun onOwnSettings(front: String) = settingsOpen && front == packageName
+
+    /** A blocked app's icon on the home screen or share sheet: pressing it would open the app. */
+    private fun isBlockedIcon(front: String, x: Int, y: Int): Boolean {
+        if (!rules.opensApps(front)) return false
+        val blocked = rules.blockedLabels()
+        if (blocked.isEmpty()) return false
+        return snapshotScreenNodes().any { it.bounds.contains(x, y) && it.label.lowercase() in blocked }
+    }
+
     suspend fun performSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 320L): Boolean {
+        if (offLimits() || onOwnSettings(getActivePackageName())) return false
         markAgentGestureWindow(durationMs)
         val path = Path().apply {
             moveTo(x1, y1)
@@ -236,6 +309,7 @@ class SkydiveAccessibilityService : AccessibilityService() {
 
     fun typeTextIntoFocused(text: String, targetX: Float = -1f, targetY: Float = -1f, submit: Boolean = false): Boolean {
         markAgentGestureWindow(450L)
+        if (offLimits() || onOwnSettings(getActivePackageName())) return false
         val root = appRoot() ?: return false
 
         val targetNode: AccessibilityNodeInfo? = if (targetX >= 0f && targetY >= 0f) {
@@ -247,6 +321,8 @@ class SkydiveAccessibilityService : AccessibilityService() {
         }
 
         if (targetNode == null) return false
+        // Passwords, codes and card details are the user's to type.
+        if (HandOver.secret(targetNode.isPassword, "${targetNode.hintText ?: ""} ${targetNode.contentDescription ?: ""} ${targetNode.viewIdResourceName.orEmpty()}")) return false
         targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -283,6 +359,9 @@ class SkydiveAccessibilityService : AccessibilityService() {
     }
 
     fun performGlobal(kind: String): Boolean {
+        // Home only leaves an app, so it stays possible.
+        if (!kind.equals("home", true) && offLimits()) return false
+        if (refuseForTest?.invoke() == true) return false
         markAgentGestureWindow(400L)
         return when (kind.lowercase()) {
             "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
@@ -295,8 +374,16 @@ class SkydiveAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** No picture of a blocked app, a hidden message, a sign-in screen or a window that can't be identified. */
+    fun mayCapture(): Boolean {
+        if (offLimits() || privatePanel()) return false
+        if (appWindows().any { it.root == null }) return false
+        val nodes = snapshotScreenNodes(300)
+        return HandOver.detect(nodes) == null && nodes.none { it.label == SensitiveText.HIDDEN }
+    }
+
     fun captureScreenBitmap(callback: (Bitmap?) -> Unit) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !mayCapture()) {
             callback(null)
             return
         }
@@ -313,7 +400,11 @@ class SkydiveAccessibilityService : AccessibilityService() {
                             screenshot.hardwareBuffer.close()
                             copy
                         }.getOrNull()
-                        callback(bmp)
+                        // Looked at again: a blocked app may have opened while the picture was taken.
+                        if (mayCapture()) callback(bmp) else {
+                            bmp?.recycle()
+                            callback(null)
+                        }
                     }
 
                     override fun onFailure(errorCode: Int) {
@@ -332,5 +423,17 @@ class SkydiveAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: SkydiveAccessibilityService? = null
             private set
+
+        /** The user is signing in or paying: nothing is read, captured or pressed until they say continue. */
+        @Volatile
+        var handsOff = false
+
+        /** Skynomad's own settings screen is showing. */
+        @Volatile
+        var settingsOpen = false
+
+        /** Set by the emulator tests to make Android refuse a press. Never set in a release. */
+        @Volatile
+        var refuseForTest: (() -> Boolean)? = null
     }
 }

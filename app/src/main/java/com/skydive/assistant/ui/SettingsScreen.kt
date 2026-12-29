@@ -34,6 +34,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +47,7 @@ import com.skydive.assistant.data.ActionSpeed
 import com.skydive.assistant.data.AiProvider
 import com.skydive.assistant.data.ExecutionMode
 import com.skydive.assistant.data.SkydiveSettings
+import com.skydive.assistant.service.SkydiveAccessibilityService
 import com.skydive.assistant.ui.theme.SkydiveBlue
 import com.skydive.assistant.ui.theme.SkydiveBorder
 import com.skydive.assistant.ui.theme.SkydiveCyan
@@ -67,6 +69,11 @@ fun SettingsScreen(
     onDownloadWhisper: () -> Unit,
     onRemoveWhisper: () -> Unit
 ) {
+    // Skynomad never presses its own settings, so it can't change its own safety choices.
+    DisposableEffect(Unit) {
+        SkydiveAccessibilityService.settingsOpen = true
+        onDispose { SkydiveAccessibilityService.settingsOpen = false }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -131,6 +138,11 @@ fun SettingsScreen(
                 ToggleRow("Pause before sensitive actions", settings.confirmSensitive) { v ->
                     onUpdate { it.copy(confirmSensitive = v) }
                 }
+                Text(
+                    "Turning this off does not turn off your app choices, the bank and password blocks, or handing sign-ins and payments to you.",
+                    color = SkydiveMuted,
+                    fontSize = 12.sp
+                )
                 ToggleRow("Speak replies aloud (TTS)", settings.speakReplies) { v ->
                     onUpdate { it.copy(speakReplies = v) }
                 }
@@ -140,6 +152,8 @@ fun SettingsScreen(
                 ToggleRow("Turbo: press without moving the cursor first", settings.turbo) { v -> onUpdate { it.copy(turbo = v) } }
             }
         }
+
+        item { AppsCard() }
 
         item {
             SettingsCard("Model on this phone (Gemma)", "Tried after Skynomad's own rules and before the online AI. Nothing leaves the phone.") {

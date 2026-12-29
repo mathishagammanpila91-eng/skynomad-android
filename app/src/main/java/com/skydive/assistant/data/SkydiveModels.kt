@@ -72,7 +72,9 @@ data class ScreenNode(
     val editable: Boolean,
     val scrollable: Boolean,
     val checkable: Boolean,
-    val checked: Boolean
+    val checked: Boolean,
+    val password: Boolean = false,
+    val hint: String = ""
 ) {
     val centerX: Float get() = bounds.exactCenterX()
     val centerY: Float get() = bounds.exactCenterY()

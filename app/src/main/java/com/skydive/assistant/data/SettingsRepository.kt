@@ -10,6 +10,7 @@ class SettingsRepository(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("skydive_settings_v1", Context.MODE_PRIVATE)
 
+    private val keys = ApiKeyStore(prefs)
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<SkydiveSettings> = _settings.asStateFlow()
 
@@ -36,7 +37,7 @@ class SettingsRepository(context: Context) {
             cursorScale = prefs.getFloat("cursor_scale", 1.0f).coerceIn(0.7f, 1.6f),
             alwaysShowCursor = prefs.getBoolean("always_show_cursor", true),
             provider = provider,
-            apiKey = prefs.getString("api_key", "") ?: "",
+            apiKey = keys.read(),
             baseUrl = prefs.getString("base_url", provider.defaultBaseUrl) ?: provider.defaultBaseUrl,
             modelName = prefs.getString("model_name", provider.defaultModel) ?: provider.defaultModel,
             keepLocalTranscript = prefs.getBoolean("keep_transcript", true),
@@ -49,7 +50,8 @@ class SettingsRepository(context: Context) {
     }
 
     fun update(transform: (SkydiveSettings) -> SkydiveSettings) {
-        val next = transform(_settings.value)
+        val before = _settings.value
+        val next = transform(before)
         _settings.value = next
         prefs.edit()
             .putString("action_speed", next.actionSpeed.name)
@@ -65,7 +67,6 @@ class SettingsRepository(context: Context) {
             .putFloat("cursor_scale", next.cursorScale)
             .putBoolean("always_show_cursor", next.alwaysShowCursor)
             .putString("provider", next.provider.name)
-            .putString("api_key", next.apiKey)
             .putString("base_url", next.baseUrl)
             .putString("model_name", next.modelName)
             .putBoolean("keep_transcript", next.keepLocalTranscript)
@@ -75,6 +76,7 @@ class SettingsRepository(context: Context) {
             .putString("strength", next.strength)
             .putBoolean("whisper", next.whisper)
             .apply()
+        if (next.apiKey != before.apiKey) keys.write(next.apiKey)
     }
 
     fun resetMemory() {

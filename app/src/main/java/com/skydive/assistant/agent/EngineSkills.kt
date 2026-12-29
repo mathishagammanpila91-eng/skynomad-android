@@ -58,8 +58,14 @@ internal suspend fun SkydiveAgentEngine.runSkill(action: AgentAction, speed: Act
         is AgentAction.SendMessage -> {
             val who = who(action.contact, "Who should I send it to?")
             val text = action.text.ifBlank { askUser("What should I say to $who?") }
+            val whatsapp = whatsApp()
+            // Not yet allowed to use WhatsApp: one question covers that and the message, before it is opened.
+            val early = if (settingsRepository.settings.value.confirmSensitive && needsConsent(whatsapp))
+                confirmText("Send to $who?", "WhatsApp message", text, whatsapp) { "Send \"$it\" to $who on WhatsApp?" } ?: return false
+            else null
             val name = openChat(who, speed)
-            val final = confirmText("Send to $name?", "WhatsApp message", text) { "Send \"$it\" to $name?" } ?: return false
+            val final = if (early != null && name.equals(who, ignoreCase = true)) early
+                else confirmText("Send to $name?", "WhatsApp message", early ?: text) { "Send \"$it\" to $name?" } ?: return false
             sendInChat(name, final, speed)
         }
         is AgentAction.MessageMany -> return messageMany(action, speed)
@@ -234,10 +240,15 @@ private fun fail(message: String, tryAi: Boolean = false) = SkydiveAgentEngine.S
 private fun SkydiveAgentEngine.screen(): SkydiveAccessibilityService = SkydiveAccessibilityService.instance
     ?: throw fail("Turn on Accessibility Screen Control for Skynomad so I can use the screen.")
 
-private fun SkydiveAgentEngine.start(intent: Intent) = context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+/** Nothing is handed to a "Don't allow" app, not even to open it. */
+private fun SkydiveAgentEngine.start(intent: Intent) {
+    val target = intent.component?.packageName ?: intent.`package` ?: context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
+    if (target != null && target != context.packageName && appRules.isBlocked(target)) throw Halt(neverOpenMessage(appRules.label(target)))
+    context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
 
 private fun SkydiveAgentEngine.openIntent(intent: Intent, problem: String) {
-    runCatching { start(intent) }.onFailure { throw fail(problem) }
+    runCatching { start(intent) }.onFailure { throw if (it is Halt) it else fail(problem) }
 }
 
 private fun SkydiveAgentEngine.needAccess(settings: Intent, message: String): Nothing {
@@ -328,6 +339,7 @@ private suspend fun SkydiveAgentEngine.askJson(system: String, text: String): JS
  */
 private suspend fun SkydiveAgentEngine.openChat(contact: String, speed: ActionSpeed): String {
     val a11y = screen()
+    useApp(whatsApp())
     launchFresh("WhatsApp")
     val packageName = localRouter.resolveLaunchIntent("WhatsApp")?.component?.packageName
     waitFor(6_000L) { if (a11y.getActivePackageName() == packageName) true else null } ?: throw fail("WhatsApp didn't open.", tryAi = true)
@@ -337,6 +349,8 @@ private suspend fun SkydiveAgentEngine.openChat(contact: String, speed: ActionSp
         ?: throw fail("I couldn't open $name's chat, so I didn't send anything.")
     return name
 }
+
+private fun SkydiveAgentEngine.whatsApp(): String = appRules.defaults().whatsapp
 
 private fun contactRows(nodes: List<ScreenNode>): List<ScreenNode> {
     val named = nodes.filter { it.viewId.contains("contact_name") }
@@ -391,7 +405,8 @@ private suspend fun SkydiveAgentEngine.messageMany(action: AgentAction.MessageMa
     val people = action.contacts.map { who(it, "Who should I send it to?") }
     val text = action.text.ifBlank { askUser("What should I say to them?") }
     val list = people.dropLast(1).joinToString(", ") + " and " + people.last()
-    val final = confirmText("Send to ${people.size} people?", "WhatsApp message", text) { "Send \"$it\" to $list?" } ?: return false
+    val whatsapp = whatsApp()
+    val final = confirmText("Send to ${people.size} people?", "WhatsApp message", text, whatsapp.takeIf { needsConsent(it) }) { "Send \"$it\" to $list on WhatsApp?" } ?: return false
     val problems = ArrayList<String>()
     for (p in people) {
         try {
@@ -412,8 +427,12 @@ private suspend fun SkydiveAgentEngine.messageMany(action: AgentAction.MessageMa
 
 private suspend fun SkydiveAgentEngine.whatsAppCall(action: AgentAction.WhatsAppCall, speed: ActionSpeed): Boolean {
     val kind = if (action.video) "video call" else "voice call"
-    val name = openChat(who(action.contact, "Who should I call?"), speed)
-    if (!confirm("Call $name?", "WhatsApp $kind", "Start a WhatsApp $kind with $name?")) return false
+    val who = who(action.contact, "Who should I call?")
+    val whatsapp = whatsApp()
+    val early = settingsRepository.settings.value.confirmSensitive && needsConsent(whatsapp)
+    if (early && !confirm("Call $who?", "WhatsApp $kind", "Start a WhatsApp $kind with $who?", whatsapp)) return false
+    val name = openChat(who, speed)
+    if (!(early && name.equals(who, ignoreCase = true)) && !confirm("Call $name?", "WhatsApp $kind", "Start a WhatsApp $kind with $name?")) return false
     acting("Calling $name")
     fun labelled(n: List<ScreenNode>, vararg names: String) = n.firstOrNull { it.clickable && it.label.lowercase() in names }
     if (messageBox(screen().snapshotScreenNodes(), name) == null) throw fail("$name's chat is no longer open, so I didn't call.")
@@ -436,6 +455,7 @@ private suspend fun SkydiveAgentEngine.sendPhoto(action: AgentAction.SendPhoto, 
     val image = withContext(Dispatchers.IO) { PhoneFiles(context).latestImage(action.screenshot) } ?: throw fail("I couldn't find a $what on this phone.")
     val a11y = screen()
     val packageName = localRouter.resolveLaunchIntent("WhatsApp")?.component?.packageName ?: throw fail("WhatsApp isn't installed.")
+    useApp(packageName)
     openIntent(
         Intent(Intent.ACTION_SEND).setType(image.mime).setPackage(packageName).putExtra(Intent.EXTRA_STREAM, image.uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_CLEAR_TASK), "I couldn't open WhatsApp."
@@ -494,7 +514,8 @@ private fun isNumber(s: String) = s.count { it.isDigit() } >= 3 && s.all { it.is
 private suspend fun SkydiveAgentEngine.call(spoken: String): Boolean {
     val who = who(spoken, "Who should I call?")
     val (name, number) = if (isNumber(who)) who to who else lookUp(who, email = false) ?: throw fail("I need permission to read your contacts before I can call $who.")
-    if (!confirm("Call $name?", "Phone call", if (name == number) "Call $number?" else "Call $name on $number?")) return false
+    val dialer = appRules.defaults().dialer
+    if (!confirm("Call $name?", "Phone call", if (name == number) "Call $number?" else "Call $name on $number?", dialer.takeIf { outOfScope(it) })) return false
     acting("Calling $name")
     val tel = Uri.fromParts("tel", number, null)
     if (allowed(Manifest.permission.CALL_PHONE)) {
@@ -512,7 +533,8 @@ private suspend fun SkydiveAgentEngine.sms(action: AgentAction.Sms): Boolean {
     val (name, number) = if (isNumber(who.filterNot { it in " -()" })) who to who.filterNot { it in " -()" }
     else lookUp(who, email = false) ?: throw fail("I need permission to read your contacts before I can text $who.")
     val text = action.text.ifBlank { askUser("What should I say to $name?") }
-    val final = confirmText("Text $name?", "SMS · your operator may charge for it", text) { "Text \"$it\" to $name?" } ?: return false
+    val messages = appRules.defaults().sms
+    val final = confirmText("Text $name?", "SMS · your operator may charge for it", text, messages.takeIf { outOfScope(it) }) { "Text \"$it\" to $name?" } ?: return false
     acting("Sending text")
     if (!allowed(Manifest.permission.SEND_SMS)) {
         openIntent(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)).putExtra("sms_body", final), "I couldn't open the messages app.")
@@ -557,6 +579,8 @@ private suspend fun SkydiveAgentEngine.email(action: AgentAction.Email, speed: A
     val (name, address) = if ('@' in who) who to who else lookUp(who, email = true) ?: throw fail("I need permission to read your contacts before I can email $who.")
     val body = action.body.ifBlank { if (action.subject.isBlank()) askUser("What should the email say?") else "" }
     val subject = action.subject.ifBlank { body.split(Regex("\\s+")).take(6).joinToString(" ").replaceFirstChar { it.uppercase() } }
+    val mailApp = appRules.defaults().email
+    openCheck(mailApp)
     val mail = Uri.parse("mailto:${Uri.encode(address, "@")}?subject=${Uri.encode(subject)}&body=${Uri.encode(body)}")
     openIntent(Intent(Intent.ACTION_SENDTO, mail).putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, body), "I couldn't find an email app.")
     val a11y = SkydiveAccessibilityService.instance
@@ -564,7 +588,7 @@ private suspend fun SkydiveAgentEngine.email(action: AgentAction.Email, speed: A
     if (body.isBlank() || a11y == null) { report(ready); return true }
     val send = waitFor(6_000L) { n -> n.firstOrNull { it.clickable && it.label.equals("send", true) } }
     if (send == null) { report(ready); return true }
-    if (!confirm("Email $name?", "Email", "Send the email \"$body\" to $name?")) return false
+    if (!confirm("Email $name?", "Email", "Send the email \"$body\" to $name?", mailApp.takeIf { needsConsent(it) })) return false
     acting("Sending email")
     // Looked up again: the screen may have moved while the user decided.
     val now = a11y.snapshotScreenNodes().firstOrNull { it.clickable && it.label.equals("send", true) } ?: throw fail("The email isn't open any more, so I didn't send it.")
@@ -593,7 +617,8 @@ private suspend fun SkydiveAgentEngine.reply(action: AgentAction.ReplyNotificati
     val item = if (from.isBlank()) open.firstOrNull() else open.firstOrNull { CommandParser.pickContact(listOf(it.title), from).isNotEmpty() || it.app.equals(from, true) }
     item ?: throw fail(if (from.isBlank()) "There is no message I can reply to." else "I don't see a message from $from to reply to.")
     val text = action.text.ifBlank { askUser("What should I reply to ${item.title}?") }
-    val final = confirmText("Reply to ${item.title}?", item.app, text) { "Reply \"$it\" to ${item.title} on ${item.app}?" } ?: return false
+    val app = item.packageName.takeIf { outOfScope(it) }
+    val final = confirmText("Reply to ${item.title}?", item.app, text, app) { "Reply \"$it\" to ${item.title} on ${item.app}?" } ?: return false
     runCatching { item.reply(service, final) }.onFailure { throw fail("That message is gone, so I couldn't reply.") }
     report("Replied \"$final\" to ${item.title}.")
     return true
@@ -640,6 +665,7 @@ private suspend fun SkydiveAgentEngine.addEvent(action: AgentAction.AddEvent, sp
     val button = if (SkydiveAccessibilityService.instance == null) null else waitFor(5_000L) { save(it) }
     if (button != null) {
         waitForSettledScreen()
+        useApp(frontApp())
         tapNode(save(screen().snapshotScreenNodes()) ?: button, "Save", speed)
         if (waitFor(4_000L) { n -> if (save(n) == null) true else null } != null) return report("Added \"${action.title}\" to your calendar, $whenText.")
     }
@@ -842,6 +868,7 @@ private suspend fun SkydiveAgentEngine.screenText(pages: Int = 6): String {
         a11y.performSwipe(w * 0.5f, h * from, w * 0.5f, h * to, 320L)
         waitForSettledScreen()
         val seen = lines.toHashSet()
+        checkScreen()
         val fresh = a11y.readText().filter { it !in seen }
         if (fresh.isEmpty()) break
         lines = if (chat) fresh + lines else lines + fresh
@@ -852,6 +879,7 @@ private suspend fun SkydiveAgentEngine.screenText(pages: Int = 6): String {
         a11y.performSwipe(w * 0.5f, h * from, w * 0.5f, h * to, 200L)
         delay(150L)
     }
+    checkScreen()
     val text = lines.joinToString("\n")
     if (text.isBlank()) throw fail("I can't read any text on this screen.")
     return if (chat) text.takeLast(24_000) else text.take(24_000)
@@ -888,6 +916,7 @@ private suspend fun SkydiveAgentEngine.goTo(label: String, speed: ActionSpeed): 
     val node = scrollTo { findLabel(it, label) }
     if (node == null) {
         val app = localRouter.resolveLaunchIntent(label) ?: throw fail("I couldn't find \"$label\" here.", tryAi = true)
+        openCheck(app.component?.packageName ?: app.`package`.orEmpty())
         start(app)
         report("Opened $label.")
         return true

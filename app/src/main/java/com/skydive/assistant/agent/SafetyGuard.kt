@@ -11,6 +11,43 @@ object SafetyGuard {
     )
     // Whole words only: "wire" must not match "Wireless".
     private val sensitive = Regex(sensitiveKeywords.joinToString("|", "\\b(?:", ")\\b") { Regex.escape(it) })
+    /**
+     * Buttons that spend, publish, remove, sign out or call. They count only when the words lead a short
+     * button label, so an article that mentions "call" or a "Posts" tab asks nothing.
+     */
+    private val button = Regex(
+        "^(?:(?:tap to |slide to |swipe to )?(?:pay|buy|confirm|book|subscribe|remove|call|post|publish)\\b" +
+            "|(?:voice|video) call\\b|order now|order\\b.{0,12}(?:rs|lkr|\\$)|share (?:now|post|publicly|to (?:story|feed|everyone))" +
+            "|.*\\b(?:place (?:your |the )?order|clear (?:all )?data|clear all|clear storage|log ?out|sign ?out|delete|pay now|buy now)\\b)"
+    )
+    private val harmless = Regex("^(?:call (?:log|logs|history|settings|details|recordings|forwarding)|book ?marks?|post(?:al)? code|confirm password)\\b")
+
+    /** Never pressed a second time, even when Android says the first press did not land. */
+    private val neverRepeat = Regex("\\b(?:send|pay|buy|order|delete|confirm|book|call|post|publish|subscribe|transfer|remove|purchase)\\b")
+
+    fun mayRepeat(label: String, nodes: List<ScreenNode>, x: Float, y: Float): Boolean =
+        (candidates(nodes, x, y) + label).none { neverRepeat.containsMatchIn(it.lowercase()) } &&
+            !inspect(AgentAction.Tap(x, y, label), nodes).needsReview
+
+    /** Everything written on the button under the finger, not only the model's description of it. */
+    fun candidates(nodes: List<ScreenNode>, x: Float, y: Float): List<String> {
+        val under = nodes.filter { it.bounds.contains(x.toInt(), y.toInt()) }.sortedBy { it.bounds.width().toLong() * it.bounds.height() }
+        val pressed = under.firstOrNull { it.clickable }
+        val inside = if (pressed == null) emptyList() else nodes.filter { pressed.bounds.contains(it.bounds) }.flatMap { listOf(it.label, it.viewId.replace('_', ' ')) }
+        return (inside + labelAt(nodes, x, y)).filter { it.isNotBlank() }.distinct()
+    }
+
+    /** The word that makes this button worth asking about, or null. [composing] = there is a box with text to publish. */
+    private fun risky(label: String, composing: Boolean): String? {
+        val text = label.lowercase().replace('_', ' ').trim()
+        if (text.isEmpty()) return null
+        sensitive.find(text)?.let { return it.value }
+        if (text.length > 40 || harmless.containsMatchIn(text)) return null
+        // A bare "Share" usually only opens a menu; under a box with text in it, it publishes.
+        if (text == "share" && composing) return "share"
+        return button.find(text)?.value?.take(30)
+    }
+
     private val searchField = Regex("search|url|query|find|omnibox|address", RegexOption.IGNORE_CASE)
 
     data class SafetyResult(
@@ -35,12 +72,15 @@ object SafetyGuard {
             )
         }
 
-        val label = when (action) {
+        val labels = when (action) {
             // The model's own label is not trusted alone: what is really under the finger counts too.
-            is AgentAction.Tap -> "${action.label} ${labelAt(nodes, action.x, action.y)}"
-            is AgentAction.LongPress -> "${action.label} ${labelAt(nodes, action.x, action.y)}"
-            is AgentAction.TapLabel -> action.query
-            is AgentAction.GoTo -> action.label
+            is AgentAction.Tap -> candidates(nodes, action.x, action.y) + action.label
+            is AgentAction.LongPress -> candidates(nodes, action.x, action.y) + action.label
+            is AgentAction.TapLabel -> {
+                val match = nodes.firstOrNull { it.label.equals(action.query, true) } ?: nodes.firstOrNull { it.label.contains(action.query, true) }
+                (match?.let { candidates(nodes, it.centerX, it.centerY) + it.label }.orEmpty()) + action.query
+            }
+            is AgentAction.GoTo -> listOf(action.label)
             is AgentAction.TypeText -> {
                 val field = nodes.firstOrNull { it.editable && it.bounds.contains(action.x.toInt(), action.y.toInt()) }
                     ?: nodes.singleOrNull { it.editable }
@@ -52,21 +92,20 @@ object SafetyGuard {
                         summary = "Type and submit \"${action.text}\""
                     )
                 }
-                ""
+                emptyList()
             }
-            else -> ""
-        }.lowercase()
+            else -> emptyList()
+        }
 
-        if (label.isNotBlank()) {
-            val hit = sensitive.find(label)?.value
-            if (hit != null) {
-                return SafetyResult(
-                    needsReview = true,
-                    title = "Confirm before continuing",
-                    reason = "This looks like a sensitive action (\"$hit\").",
-                    summary = summarize(action, nodes)
-                )
-            }
+        val composing = nodes.any { it.editable && !searchField.containsMatchIn("${it.viewId} ${it.label} ${it.hint}") }
+        val hit = labels.firstNotNullOfOrNull { risky(it, composing) }
+        if (hit != null) {
+            return SafetyResult(
+                needsReview = true,
+                title = "Confirm before continuing",
+                reason = "This looks like a sensitive action (\"$hit\").",
+                summary = summarize(action, nodes)
+            )
         }
         return SafetyResult(needsReview = false)
     }

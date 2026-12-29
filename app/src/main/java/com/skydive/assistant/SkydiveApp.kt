@@ -6,7 +6,9 @@ import com.skydive.assistant.data.Library
 import com.skydive.assistant.data.SessionManager
 import com.skydive.assistant.data.SettingsRepository
 import com.skydive.assistant.overlay.OverlayController
+import com.skydive.assistant.safety.AppRules
 import com.skydive.assistant.service.ScreenCaptureManager
+import com.skydive.assistant.service.TaskNotifier
 import com.skydive.assistant.service.UpdateChecker
 import com.skydive.assistant.voice.VoiceController
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +25,8 @@ class SkydiveApp : Application() {
         private set
     lateinit var library: Library
         private set
+    lateinit var appRules: AppRules
+        private set
     lateinit var screenCaptureManager: ScreenCaptureManager
         private set
     lateinit var overlayController: OverlayController
@@ -38,6 +42,7 @@ class SkydiveApp : Application() {
         settingsRepository = SettingsRepository(this)
         sessionManager = SessionManager()
         library = Library(this)
+        appRules = AppRules(this)
         screenCaptureManager = ScreenCaptureManager(this, sessionManager)
         overlayController = OverlayController(this, settingsRepository, sessionManager)
         voiceController = VoiceController(this, settingsRepository, sessionManager)
@@ -48,7 +53,8 @@ class SkydiveApp : Application() {
             overlayController = overlayController,
             screenCaptureManager = screenCaptureManager,
             voiceController = voiceController,
-            library = library
+            library = library,
+            appRules = appRules
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         // Hands-free waits for "Hey Skynomad" whenever the floating bar is open and nobody is talking to it.
@@ -59,6 +65,7 @@ class SkydiveApp : Application() {
                     if (on) voiceController.startStandby { agentEngine.submitPrompt(it, fromVoice = true) } else voiceController.stopStandby()
                 }
         }
+        TaskNotifier(this).follow(scope, sessionManager.state)
         scope.launch(Dispatchers.IO) { UpdateChecker.daily(this@SkydiveApp) }
         overlayController.bindCallbacks(
             onSubmitPrompt = { prompt -> agentEngine.submitPrompt(prompt) },

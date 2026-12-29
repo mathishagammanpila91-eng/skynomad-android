@@ -21,6 +21,10 @@ import com.skydive.assistant.data.SessionManager
 import com.skydive.assistant.data.SettingsRepository
 import com.skydive.assistant.data.SkydiveSettings
 import com.skydive.assistant.overlay.OverlayController
+import com.skydive.assistant.safety.AppRule
+import com.skydive.assistant.safety.AppRules
+import com.skydive.assistant.safety.HandOver
+import com.skydive.assistant.safety.pressChecked
 import com.skydive.assistant.service.DeviceControls
 import com.skydive.assistant.service.ScreenCaptureManager
 import com.skydive.assistant.service.SkydiveAccessibilityService
@@ -49,9 +53,10 @@ class SkydiveAgentEngine(
     internal val overlayController: OverlayController,
     private val screenCaptureManager: ScreenCaptureManager,
     private val voiceController: VoiceController,
-    internal val library: Library
+    internal val library: Library,
+    internal val appRules: AppRules
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val localRouter = FastLocalRouter(context)
     internal val visionClient = VisionAgentClient()
     internal val localModel = LocalModel(context)
@@ -67,6 +72,11 @@ class SkydiveAgentEngine(
     private var safetyGate: CompletableDeferred<Boolean>? = null
     private var questionGate: CompletableDeferred<String>? = null
     private var pausedTaskGoal: String? = null
+
+    /** Apps the user's own words brought into this task, and apps they have since said yes to. */
+    internal var scope: Set<String> = emptySet()
+    internal val granted = HashSet<String>()
+    private var waitingHandOver = false
 
     /** The message waiting for "yes", so "change it to …" can correct it. */
     private var editing: String? = null
@@ -97,6 +107,9 @@ class SkydiveAgentEngine(
     }
 
     private fun handlePrompt(clean: String, fromVoice: Boolean) {
+        // While the user signs in or pays, only "continue", "stop" or a typed command are heard, and nothing else is kept.
+        if (waitingHandOver && fromVoice && !CommandParser.isResume(clean) && !CommandParser.isStop(clean)) return
+
         if (clean.equals("stop listening", ignoreCase = true) ||
             clean.equals("end conversation", ignoreCase = true) ||
             clean.equals("goodbye", ignoreCase = true) ||
@@ -207,12 +220,14 @@ class SkydiveAgentEngine(
         } else last
         sessionManager.log("user", clean)
         outcomes.clear()
-        activeJob = scope.launch {
-            try {
-                executeSingleAction(action, emptyList())
-                if (outcomes.isNotEmpty()) finishTask(outcomes.joinToString(" ")) else finishIdle("Done.")
-            } catch (e: StepFailed) {
-                finishTask(e.message.orEmpty())
+        activeJob = mainScope.launch {
+            guarded(clean) {
+                try {
+                    executeSingleAction(action, emptyList())
+                    if (outcomes.isNotEmpty()) finishTask(outcomes.joinToString(" ")) else finishIdle("Done.")
+                } catch (e: StepFailed) {
+                    finishTask(e.message.orEmpty())
+                }
             }
         }
         return true
@@ -261,7 +276,7 @@ class SkydiveAgentEngine(
     }
 
     /** [keepHistory] = continuing an earlier goal: goes to the AI, which can see what was already done. */
-    private fun startTask(goal: String, keepHistory: Boolean) {
+    private fun startTask(goal: String, keepHistory: Boolean, sameTask: Boolean = keepHistory) {
         activeJob?.cancel()
         safetyGate?.complete(false)
         safetyGate = null
@@ -269,6 +284,10 @@ class SkydiveAgentEngine(
         pausedTaskGoal = null
         editing = null
         if (!keepHistory) stepHistory.clear()
+        endHandOver()
+        if (!sameTask) granted.clear()
+        // Only the user's words decide this. A correction or "continue" keeps what was already allowed.
+        scope = if (sameTask) scope + scopeFor(goal, "") else scopeFor(goal, frontApp())
         unrecorded = goal.substringBefore('\n')
         sessionManager.updateState {
             it.copy(
@@ -280,11 +299,59 @@ class SkydiveAgentEngine(
             )
         }
 
-        SkydiveAccessibilityService.instance?.onUserTakeoverDetected = { handleUserTakeover() }
+        watchScreen()
 
-        activeJob = scope.launch {
-            runLoop(goal, skipLocal = keepHistory)
+        activeJob = mainScope.launch {
+            guarded(goal) { runLoop(goal, skipLocal = keepHistory) }
         }
+    }
+
+    private fun watchScreen() {
+        val a11y = SkydiveAccessibilityService.instance ?: return
+        a11y.onUserTakeoverDetected = { handleUserTakeover() }
+        a11y.onBlockedApp = { name -> handleBlockedApp(name) }
+    }
+
+    /** A "Don't allow" app came up while working or waiting: stop at once. */
+    private fun handleBlockedApp(name: String) {
+        if (activeJob?.isActive != true) return
+        activeJob?.cancel()
+        activeJob = null
+        safetyGate?.complete(false)
+        safetyGate = null
+        questionGate = null
+        finishTask(blockedMessage(name))
+    }
+
+    private suspend fun guarded(goal: String, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: Halt) {
+            finishTask(e.message.orEmpty())
+        } catch (e: HandOverNeeded) {
+            handOver(goal, e.kind)
+        }
+    }
+
+    /** Stops reading and capturing altogether until the user says continue. */
+    private fun handOver(goal: String, kind: HandOver.Kind) {
+        pausedTaskGoal = goal
+        waitingHandOver = true
+        SkydiveAccessibilityService.handsOff = true
+        sessionManager.clearAnnotations()
+        numbered = emptyList()
+        val message = "Your turn. ${kind.tell}, then tap Resume or say continue."
+        sessionManager.log("safety", message)
+        sessionManager.updateState {
+            it.copy(status = AgentStatus.PAUSED_BY_USER, statusDetail = "Needs you", latestReply = message, pendingSafetyPrompt = null)
+        }
+        overlayController.setCursorBadge("")
+        voiceController.speak(message)
+    }
+
+    private fun endHandOver() {
+        waitingHandOver = false
+        SkydiveAccessibilityService.handsOff = false
     }
 
     fun runScriptedDemo(
@@ -306,7 +373,10 @@ class SkydiveAgentEngine(
                 pendingSafetyPrompt = null
             )
         }
-        activeJob = scope.launch {
+        endHandOver()
+        granted.clear()
+        scope = emptySet()
+        activeJob = mainScope.launch {
             if (sensitivePrompt != null) {
                 val approved = awaitSafetyApproval(sensitivePrompt)
                 if (!approved) {
@@ -319,6 +389,10 @@ class SkydiveAgentEngine(
                 for (act in actions) executeSingleAction(act, emptyList())
             } catch (e: StepFailed) {
                 return@launch finishTask(e.message.orEmpty())
+            } catch (e: Halt) {
+                return@launch finishTask(e.message.orEmpty())
+            } catch (e: HandOverNeeded) {
+                return@launch handOver(title, e.kind)
             }
             if (reply.isNotBlank() && settingsRepository.settings.value.speakReplies) {
                 voiceController.speak(reply)
@@ -334,6 +408,7 @@ class SkydiveAgentEngine(
         safetyGate = null
         questionGate = null
         pausedTaskGoal = null
+        endHandOver()
         if (userInitiated) {
             voiceController.stopConversation()
             sessionManager.log("agent", "Stopped.")
@@ -359,7 +434,7 @@ class SkydiveAgentEngine(
         val goal = pausedTaskGoal ?: return
         sessionManager.log("agent", "Resuming: $goal")
         // With nothing done yet, restart normally; otherwise let the AI continue from the current screen.
-        startTask(goal, keepHistory = stepHistory.isNotEmpty() && settingsRepository.settings.value.aiReady)
+        startTask(goal, keepHistory = stepHistory.isNotEmpty() && settingsRepository.settings.value.aiReady, sameTask = true)
     }
 
     private fun handleUserTakeover() {
@@ -392,6 +467,9 @@ class SkydiveAgentEngine(
             val localPlan = numberPlan(goal) ?: localRouter.route(goal, nodes, w, h, settings.executionMode)
             if (localPlan != null) {
                 sessionManager.recordLatency((System.currentTimeMillis() - started).coerceAtLeast(1L))
+                if (localPlan.actions.all { it is AgentAction.Done || it is AgentAction.Speak }) {
+                    SkydiveAccessibilityService.instance?.blockedApp()?.let { throw Halt(blockedMessage(it)) }
+                }
                 try {
                     if (!executePlan(localPlan, nodes, speakReply = true)) return finishTask("Cancelled.")
                     // The plan's reply was already spoken; results such as "Brightness is now 40 percent" were not.
@@ -433,12 +511,15 @@ class SkydiveAgentEngine(
             }
             val a11y = SkydiveAccessibilityService.instance
             val (w, h) = overlayController.getDisplaySize()
-            val nodes = a11y?.snapshotScreenNodes() ?: emptyList()
+            val visible = canSeeScreen(acted = stepHistory.isNotEmpty())
+            val nodes = if (visible) a11y?.snapshotScreenNodes() ?: emptyList() else emptyList()
             val model = ModelPicker.apply(settings, goal, struggling)
             sessionManager.updateState {
                 it.copy(status = AgentStatus.THINKING, statusDetail = "Step $step · ${model.modelName}")
             }
-            val image = if (settings.useVisionWhenAvailable) screenCaptureManager.captureJpegBase64(zoom = zoom) else null
+            val image = if (visible && settings.useVisionWhenAvailable) screenCaptureManager.captureJpegBase64(zoom = zoom) else null
+            // Looked at once more: the app in front may have changed while the picture was taken.
+            a11y?.blockedApp()?.let { throw Halt(blockedMessage(it)) }
             zoom = null
             val screen = lineScreen(nodes, w, h)
             val before = screenSignature(nodes)
@@ -453,7 +534,8 @@ class SkydiveAgentEngine(
             try {
                 while (true) {
                     try {
-                        visionClient.planLines(model, goal, elementList(nodes, fullList), image, stepHistory, a11y?.getActivePackageName().orEmpty())
+                        val elements = if (visible) elementList(nodes, fullList) else "(hidden: this app is not part of the task)"
+                        visionClient.planLines(model, goal, elements, image, stepHistory, a11y?.getActivePackageName().orEmpty())
                             .collect { raw ->
                                 if (summary != null || more) return@collect
                                 val line = LineCommands.parse(raw, screen) ?: return@collect
@@ -478,6 +560,10 @@ class SkydiveAgentEngine(
                     } catch (e: StepFailed) {
                         throw e
                     } catch (e: Declined) {
+                        throw e
+                    } catch (e: Halt) {
+                        throw e
+                    } catch (e: HandOverNeeded) {
                         throw e
                     } catch (e: Exception) {
                         val msg = e.message.orEmpty()
@@ -534,7 +620,8 @@ class SkydiveAgentEngine(
         if (!localModel.available()) return false
         sessionManager.updateState { it.copy(status = AgentStatus.THINKING, statusDetail = "Thinking on the phone") }
         val (w, h) = overlayController.getDisplaySize()
-        val nodes = SkydiveAccessibilityService.instance?.snapshotScreenNodes().orEmpty()
+        val visible = canSeeScreen(acted = false)
+        val nodes = if (visible) SkydiveAccessibilityService.instance?.snapshotScreenNodes().orEmpty() else emptyList()
         val guide = if (settings.executionMode == ExecutionMode.GUIDE_ME) "Never tap or type: only use circle, arrow, note and say.\n" else ""
         val reply = localModel.ask(
             "You operate an Android phone. Reply with commands only, one per line.\n${LineCommands.GRAMMAR}\n$guide" +
@@ -594,7 +681,25 @@ class SkydiveAgentEngine(
     private fun useLocal(settings: SkydiveSettings): Boolean =
         !settings.aiReady || context.getSystemService(ConnectivityManager::class.java)?.activeNetwork == null
 
+    /**
+     * Whether the screen may be shown to an AI. A "Don't allow" app or a sign-in screen stops the task.
+     * The app the user merely happened to be in, when the task is about another one, is left unread;
+     * an unexpected app that turns up along the way is asked about.
+     */
+    private suspend fun canSeeScreen(acted: Boolean): Boolean {
+        checkScreen()
+        val front = frontApp()
+        if (front.isEmpty() || appRules.isSystemScreen(front)) return true
+        if (!acted && front !in scope && front !in granted) return false
+        useApp(front)
+        checkScreen()
+        return true
+    }
+
     private suspend fun isGoalDone(goal: String): Boolean {
+        checkScreen()
+        val front = frontApp()
+        if (front.isNotEmpty() && !appRules.isSystemScreen(front) && front !in granted && appRules.rule(front) != AppRule.ALLOW) return false
         val nodes = SkydiveAccessibilityService.instance?.snapshotScreenNodes() ?: return false
         val question = "Goal: $goal\nSteps taken:\n${stepHistory.takeLast(6).joinToString("\n")}\nScreen now:\n${elementList(nodes, false)}\n" +
             "Is the whole goal completely done? Answer yes or no. If unsure, answer no."
@@ -674,6 +779,7 @@ class SkydiveAgentEngine(
             if (speakReply && plan.actions.none { it is AgentAction.Ask }) voiceController.speak(plan.reply)
         }
 
+        if (plan.actions.any { it.touchesScreen() }) checkScreen()
         // Messages and calls ask for themselves, with the contact name they really found.
         val flagged = plan.isSensitive && settings.confirmSensitive && plan.actions.any { it !is ConfirmsItself && it !is AgentAction.Done }
         if (flagged) {
@@ -685,25 +791,23 @@ class SkydiveAgentEngine(
                 reason = plan.sensitiveReason.ifBlank { "Skynomad wants to confirm before acting." },
                 actionSummary = steps
             )
-            if (!awaitSafetyApproval(prompt)) return false
+            val app = appToAsk(plan.actions.firstOrNull { it.touchesScreen() })
+            if (!awaitSafetyApproval(inApp(prompt, app))) return false
+            app?.let { granted.add(it) }
             ensureSameTargets(plan.actions, nodes)
         }
 
         for (action in plan.actions) {
+            if (action.touchesScreen()) checkScreen()
             if (settings.confirmSensitive && !flagged) {
                 // Earlier actions of this plan may have changed the screen: judge what is there now.
                 val current = SkydiveAccessibilityService.instance?.snapshotScreenNodes() ?: nodes
                 val check = SafetyGuard.inspect(action, current)
                 if (check.needsReview) {
-                    val ok = awaitSafetyApproval(
-                        SafetyPrompt(
-                            id = UUID.randomUUID().toString(),
-                            title = check.title,
-                            reason = check.reason,
-                            actionSummary = check.summary
-                        )
-                    )
+                    val app = appToAsk(action)
+                    val ok = awaitSafetyApproval(inApp(SafetyPrompt(UUID.randomUUID().toString(), check.title, check.reason, check.summary), app))
                     if (!ok) return false
+                    app?.let { granted.add(it) }
                     ensureSameTargets(listOf(action), current)
                 }
             }
@@ -711,6 +815,13 @@ class SkydiveAgentEngine(
         }
         return true
     }
+
+    /** The app a confirmation should also ask about, so there is one question and not two. */
+    private fun appToAsk(action: AgentAction?): String? =
+        if (action?.touchesScreen() == true) frontApp().takeIf { needsConsent(it) } else null
+
+    private fun inApp(prompt: SafetyPrompt, app: String?) =
+        if (app == null) prompt else prompt.copy(actionSummary = "${prompt.actionSummary} in ${appRules.label(app)}")
 
     /** The user may have moved to another screen while deciding; an approval only covers what was shown. */
     private fun ensureSameTargets(actions: List<AgentAction>, approvedOn: List<ScreenNode>) {
@@ -732,6 +843,7 @@ class SkydiveAgentEngine(
         val a11y = SkydiveAccessibilityService.instance
         val accent = settingsRepository.settings.value.cursorColor
         val turbo = settingsRepository.settings.value.let { it.turbo || !it.alwaysShowCursor }
+        beforeAction(action)
         if (action is AgentAction.Swipe || action is AgentAction.SetLevel) {
             nudge = action
             nudgeAt = System.currentTimeMillis()
@@ -745,9 +857,8 @@ class SkydiveAgentEngine(
                 moveCursorAwait(action.x, action.y, speed.moveDurationMs, action.label.ifBlank { "Tap" })
                 if (!turbo) delay(speed.preClickPauseMs)
                 overlayController.pulseClick(action.x, action.y, longPress = false)
-                val ok = a11y?.performTap(action.x, action.y) ?: false
-                val logMsg = if (ok) "Tapped ${action.label.ifBlank { "(${action.x.toInt()},${action.y.toInt()})" }}"
-                else "FAILED to tap ${action.label.ifBlank { "(${action.x.toInt()},${action.y.toInt()})" }}"
+                press(action.x, action.y, action.label)
+                val logMsg = "Tapped ${action.label.ifBlank { "(${action.x.toInt()},${action.y.toInt()})" }}"
                 stepHistory.add(logMsg)
                 sessionManager.log("action", logMsg)
                 sessionManager.incrementStep()
@@ -758,7 +869,7 @@ class SkydiveAgentEngine(
                 sessionManager.updateState { it.copy(status = AgentStatus.ACTING, statusDetail = "Long press") }
                 moveCursorAwait(action.x, action.y, speed.moveDurationMs, "Hold")
                 overlayController.pulseClick(action.x, action.y, longPress = true)
-                a11y?.performTap(action.x, action.y, durationMs = 620L)
+                press(action.x, action.y, action.label, long = true)
                 stepHistory.add("Long pressed ${action.label}")
                 sessionManager.log("action", "Long pressed ${action.label}")
                 sessionManager.incrementStep()
@@ -769,7 +880,14 @@ class SkydiveAgentEngine(
                 sessionManager.updateState { it.copy(status = AgentStatus.ACTING, statusDetail = "Scrolling ${action.label}") }
                 moveCursorAwait(action.x1, action.y1, speed.moveDurationMs, "Swipe")
                 overlayController.drawSwipeTrace(action.x1, action.y1, action.x2, action.y2)
-                a11y?.performSwipe(action.x1, action.y1, action.x2, action.y2, speed.swipeDurationMs)
+                val swiped = pressChecked(
+                    attempt = { a11y?.performSwipe(action.x1, action.y1, action.x2, action.y2, speed.swipeDurationMs) == true },
+                    mayRetry = { beforeTouch(); true }
+                )
+                if (!swiped) {
+                    checkScreen()
+                    throw StepFailed("I couldn't scroll: the phone didn't accept it.", tryAi = false)
+                }
                 moveCursorAwait(action.x2, action.y2, speed.swipeDurationMs, "Swipe")
                 stepHistory.add("Swiped ${action.label}")
                 sessionManager.log("action", "Swiped ${action.label}")
@@ -782,11 +900,14 @@ class SkydiveAgentEngine(
                 if (action.x >= 0f && action.y >= 0f) {
                     moveCursorAwait(action.x, action.y, speed.moveDurationMs, "Type")
                     overlayController.pulseClick(action.x, action.y)
-                    a11y?.performTap(action.x, action.y)
+                    press(action.x, action.y, "the text box")
                     delay(240L)
                 }
                 val ok = typeHumanLike(a11y, action.text, action.x, action.y, action.submit, speed)
-                if (!ok) throw StepFailed("I couldn't type: no text field is selected.")
+                if (!ok) {
+                    checkScreen()
+                    throw StepFailed("I couldn't type: no text field is selected.")
+                }
                 stepHistory.add("Typed \"${action.text.take(80)}\"")
                 sessionManager.log("action", "Typed \"${action.text}\"")
                 sessionManager.incrementStep()
@@ -795,7 +916,14 @@ class SkydiveAgentEngine(
 
             is AgentAction.GlobalNav -> {
                 sessionManager.updateState { it.copy(status = AgentStatus.ACTING, statusDetail = action.kind) }
-                a11y?.performGlobal(action.kind)
+                val went = pressChecked(
+                    attempt = { a11y?.performGlobal(action.kind) == true },
+                    mayRetry = { delay(300L); beforeAction(action); true }
+                )
+                if (!went) {
+                    sessionManager.log("action", "FAILED: ${action.kind}")
+                    throw StepFailed("I couldn't do \"${action.kind.replace('_', ' ')}\": the phone didn't accept it. I stopped there.", tryAi = false)
+                }
                 stepHistory.add("Navigated: ${action.kind}")
                 sessionManager.log("action", "Global action: ${action.kind}")
                 sessionManager.incrementStep()
@@ -848,7 +976,12 @@ class SkydiveAgentEngine(
 
             is AgentAction.YouTube -> openYouTube(action.query, action.play, speed)
 
-            is AgentAction.Ask -> stepHistory.add("Asked \"${action.question}\". The user answered: \"${askUser(action.question)}\"")
+            is AgentAction.Ask -> {
+                val answer = askUser(action.question)
+                // An app the user names in an answer joins the task.
+                scope = scope + scopeFor(answer, "")
+                stepHistory.add("Asked \"${action.question}\". The user answered: \"$answer\"")
+            }
 
             is AgentAction.OpenSettings -> {
                 val intent = Intent(action.section).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -949,7 +1082,7 @@ class SkydiveAgentEngine(
         moveCursorAwait(node.centerX, node.centerY, speed.moveDurationMs, label)
         delay(speed.preClickPauseMs)
         overlayController.pulseClick(node.centerX, node.centerY)
-        SkydiveAccessibilityService.instance?.performTap(node.centerX, node.centerY)
+        press(node.centerX, node.centerY, node.label.ifBlank { label })
     }
 
     /**
@@ -969,7 +1102,8 @@ class SkydiveAgentEngine(
     }
 
     /** Opens an app on its first screen, not wherever it was left. */
-    internal fun launchFresh(app: String) {
+    internal suspend fun launchFresh(app: String) {
+        openCheck(packageFor(app))
         val intent = localRouter.resolveLaunchIntent(app) ?: throw StepFailed("$app isn't installed.", tryAi = false)
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         runCatching { context.startActivity(intent) }.onFailure { throw StepFailed("I couldn't open $app.") }
@@ -986,18 +1120,24 @@ class SkydiveAgentEngine(
 
     internal fun acting(detail: String) = sessionManager.updateState { it.copy(status = AgentStatus.ACTING, statusDetail = detail) }
 
-    /** Asks before something that reaches other people. Follows the "pause before sensitive actions" setting. */
-    internal suspend fun confirm(title: String, reason: String, summary: String): Boolean =
-        !settingsRepository.settings.value.confirmSensitive ||
-            awaitSafetyApproval(SafetyPrompt(UUID.randomUUID().toString(), title, reason, summary))
+    /**
+     * Asks before something that reaches other people. Follows the "pause before sensitive actions" setting.
+     * [app] = an app this also needs permission for: that part is asked whatever the setting says.
+     */
+    internal suspend fun confirm(title: String, reason: String, summary: String, app: String? = null): Boolean {
+        if (!settingsRepository.settings.value.confirmSensitive && app == null) return true
+        val approved = awaitSafetyApproval(SafetyPrompt(UUID.randomUUID().toString(), title, reason, summary))
+        if (approved && app != null) granted.add(app)
+        return approved
+    }
 
     /** Like [confirm], but the text can be corrected by voice first. Returns the final text, or null for "no". */
-    internal suspend fun confirmText(title: String, reason: String, text: String, summary: (String) -> String): String? {
+    internal suspend fun confirmText(title: String, reason: String, text: String, app: String? = null, summary: (String) -> String): String? {
         var current = text
         while (true) {
             editing = current
             edited = null
-            val ok = try { confirm(title, reason, summary(current)) } finally { editing = null }
+            val ok = try { confirm(title, reason, summary(current), app) } finally { editing = null }
             if (ok) return current
             current = edited ?: return null
         }
@@ -1026,6 +1166,7 @@ class SkydiveAgentEngine(
             ?: throw StepFailed("The YouTube results are open, but I couldn't tell which one is the video.")
         waitForSettledScreen()
         val video = best(a11y.snapshotScreenNodes()) ?: throw StepFailed("The YouTube results moved before I could tap one.")
+        useApp(YOUTUBE)
         tapNode(video, "Play", speed)
         val done = "Playing ${video.label.substringBefore(" - ").take(60)}."
         outcomes.add(done)
@@ -1095,7 +1236,10 @@ class SkydiveAgentEngine(
                 moveCursorAwait(iconNode.centerX, iconNode.centerY, speed.moveDurationMs, displayName)
                 delay(speed.preClickPauseMs)
                 overlayController.pulseClick(iconNode.centerX, iconNode.centerY)
-                a11y.performTap(iconNode.centerX, iconNode.centerY)
+                if (!a11y.performTap(iconNode.centerX, iconNode.centerY)) {
+                    checkScreen()
+                    throw StepFailed("I couldn't tap the $displayName icon. I stopped there.", tryAi = false)
+                }
                 stepHistory.add("Tapped $displayName icon")
                 sessionManager.log("action", "Opened $displayName via cursor")
                 sessionManager.incrementStep()
@@ -1165,6 +1309,7 @@ class SkydiveAgentEngine(
         speed: ActionSpeed
     ): Boolean {
         if (a11y == null) return false
+        beforeTouch()
         val stepSize = when (speed) {
             ActionSpeed.DELIBERATE -> 2
             ActionSpeed.BALANCED -> 4
