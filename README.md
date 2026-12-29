@@ -25,6 +25,7 @@ A voice assistant that uses your phone for you. Say what you want, and Skynomad 
 - **More buttons ask first**, including Pay, Buy, Confirm, Place order, Book, Subscribe, Post, Remove, Clear all data, Log out and Call.
 - **No false "Done"**: if the phone rejects a tap, Skynomad says so.
 - **API key encrypted** with Android Keystore. An existing key is moved across for you. Unencrypted `http` works only for an AI on your own phone or home network.
+- **Online voice (optional, off until you switch it on)**: Fish Audio's free speech-to-text model through your OpenRouter key. Your voice leaves the phone. It isn't used for the wake word, sign-ins, payments or blocked apps, and falls back to on-phone recognition. OpenRouter limits free models to 50 requests a day (1,000 once you've bought $10 of credit).
 - **Progress chip** with a Stop button while a task runs (a live chip on phones that support it, otherwise an ordinary notification).
 
 These are rules in the app's code, not instructions to the AI. They have limits: a bank's *website* in a browser isn't recognised as a bank app, icon-only buttons have no words to check, and pictures you already saved are ordinary pictures.

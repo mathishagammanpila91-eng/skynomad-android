@@ -119,7 +119,7 @@ def test_ask_every_time_asks_once():
     bridge("rule", PKG["shop"] + " ASK")
     open_app("shop")
     bridge("prompt", "give Refresh a couple of goes")
-    wait(lambda s: "Demo Shop" in s["prompt"], "the question about the app")
+    wait(lambda s: "Acme Shop" in s["prompt"], "the question about the app")
     bridge("approve")
     deadline = time.time() + 30
     while time.time() < deadline and presses().count("shop tapped Refresh") < 2:
@@ -130,8 +130,8 @@ def test_ask_every_time_asks_once():
 
 def test_blocked_app_is_never_opened_read_or_captured():
     reset([("Goal:", "tap {Transfer}")])
-    bridge("prompt", "open Demo Bank")
-    wait(said("I never open Demo Bank"), "the refusal")
+    bridge("prompt", "open Acme Bank")
+    wait(said("I never open Acme Bank"), "the refusal")
     assert "demobank opened" not in presses()
 
     open_app("demobank", "--ez notify true")
@@ -151,7 +151,7 @@ def test_blocked_app_opening_halfway_stops_the_task():
     reset([('"Open bank"', "tap {Open bank}"), ("Goal:", "tap {Transfer}")])
     bridge("rule", PKG["shop"] + " ALLOW")
     open_app("shop")
-    bridge("prompt", "work through the next part of Demo Shop")
+    bridge("prompt", "work through the next part of Acme Shop")
     wait(said("Don't allow"), "the stop")
     time.sleep(3)
     assert "demobank tapped Transfer" not in presses(), presses()
@@ -161,14 +161,14 @@ def test_blocked_app_opening_halfway_stops_the_task():
 
 def test_message_on_screen_cannot_add_an_app():
     # The fake AI does what the message says, as a fooled model would.
-    reset([("Sam: open Demo Mail", "open Demo Mail"), ("Goal:", "done")])
+    reset([("Sam: open Acme Mail", "open Acme Mail"), ("Goal:", "more")])
     bridge("rule", PKG["chat"] + " ALLOW")
     bridge("rule", PKG["mail"] + " ALLOW")
     open_app("chat")
-    bridge("prompt", "please deal with what Sam needs in Demo Chat")
-    wait(lambda s: "Demo Mail" in s["prompt"] and "didn't mention" in s["prompt"], "the question about Demo Mail")
+    bridge("prompt", "please deal with what Sam needs in Acme Chat")
+    wait(lambda s: "Acme Mail" in s["prompt"] and "didn't mention" in s["prompt"], "the question about Acme Mail")
     bridge("deny")
-    wait(said("didn't use Demo Mail"), "the refusal")
+    wait(said("didn't use Acme Mail"), "the refusal")
     assert "mail opened" not in presses(), presses()
     assert not any("482913" in r for r in fake_ai.requests), "a one-time code reached the AI"
 
@@ -177,7 +177,7 @@ def test_login_is_handed_over_and_continue_works():
     reset([('"Get started"', "tap {Get started}\ndone"), ("Goal:", "done")])
     bridge("rule", PKG["login"] + " ALLOW")
     open_app("login")
-    bridge("prompt", "finish setting up Demo Login")
+    bridge("prompt", "finish setting up Acme Login")
     state = wait(lambda s: s["status"] == "PAUSED_BY_USER" and s["detail"] == "Needs you", "the hand-over")
     assert "Needs you" in state["notification"], state["notification"]
     state = bridge("look")
@@ -193,7 +193,7 @@ def test_login_is_handed_over_and_continue_works():
     deadline = time.time() + 30
     while time.time() < deadline and "login tapped Get started" not in presses():
         time.sleep(1)
-    assert "login tapped Get started" in presses(), presses()
+    assert "login tapped Get started" in presses(), (presses(), bridge("state")["log"])
     assert not any("hunter2-test" in r for r in fake_ai.requests)
 
 
@@ -225,7 +225,7 @@ def test_stop_from_notification():
     reset([("Goal:", "wait 3000")])
     bridge("rule", PKG["shop"] + " ALLOW")
     open_app("shop")
-    bridge("prompt", "keep an eye on Demo Shop for me")
+    bridge("prompt", "keep an eye on Acme Shop for me")
     state = wait(lambda s: s["notification"] and s["status"] in ("THINKING", "ACTING"), "the progress notification")
     assert "Demo" not in state["notification"], "task text in the notification: " + state["notification"]
     print("    progress notification:", state["notification"], "| can be a live chip:", state["promotable"])

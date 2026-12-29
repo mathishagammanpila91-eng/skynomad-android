@@ -13,6 +13,8 @@ import android.provider.ContactsContract
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.skydive.assistant.service.SkydiveAccessibilityService
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
@@ -59,6 +61,7 @@ class VoiceController(
     private var rearmRunnable: Runnable? = null
 
     val ear = WhisperEar(context)
+    private val fish = FishEar()
     private var whisperFailed = false
 
     /** Contact and app names, so the recognizer is more likely to hear them right. */
@@ -301,8 +304,9 @@ class VoiceController(
             stopInternal(resetStatus = false)
             loadNames()
 
-            if (!standby && !whisperFailed && settingsRepository.settings.value.whisper && ear.ready()) {
-                listenWithWhisper()
+            val online = useFish()
+            if (!standby && (online || (!whisperFailed && settingsRepository.settings.value.whisper && ear.ready()))) {
+                listenWithWhisper(online)
                 return@post
             }
 
@@ -499,7 +503,17 @@ class VoiceController(
         }
     }
 
-    private fun listenWithWhisper() {
+    /**
+     * Whether this phrase may go to Fish Audio: switched on, with an OpenRouter key, and never while
+     * the user is signing in or paying, or has a "Don't allow" app open.
+     */
+    private fun useFish(): Boolean {
+        val s = settingsRepository.settings.value
+        return s.fishVoice && s.apiKey.isNotBlank() && s.baseUrl.toHttpUrlOrNull()?.host == "openrouter.ai" && !fish.resting() &&
+            !SkydiveAccessibilityService.handsOff && SkydiveAccessibilityService.instance?.blockedApp() == null
+    }
+
+    private fun listenWithWhisper(online: Boolean) {
         val chosen = settingsRepository.settings.value.voiceLanguage.takeUnless { it.startsWith("si") }.orEmpty()
         val language = chosen.ifEmpty { Locale.getDefault().toLanguageTag() }.substringBefore('-')
         sessionManager.updateState { it.copy(isListening = true, partialTranscript = heard) }
@@ -509,11 +523,19 @@ class VoiceController(
             onSpeech = { mainHandler.post { mainHandler.removeCallbacks(submitHeard); showVoiceStatus("Hearing you…") } },
             onLevel = { level -> sessionManager.updateState { it.copy(voiceAmplitude = level) } },
             onThinking = { mainHandler.post { showVoiceStatus("Working out the words…") } },
+            online = if (!online) null else { samples ->
+                // Asked again: a sign-in screen may have appeared while the user was speaking.
+                if (SkydiveAccessibilityService.handsOff) null else fish.transcribe(samples, settingsRepository.settings.value.apiKey)
+            },
             onText = { text ->
                 mainHandler.post {
                     stopInternal(resetStatus = false)
                     when {
-                        text == null -> { whisperFailed = true; scheduleRearm(300L) } // the phone's recognizer takes over
+                        // The phone's recognizer takes over. A Fish failure says nothing about Whisper.
+                        text == null -> {
+                            if (!online) whisperFailed = true else showVoiceStatus("Online voice unavailable · please say that again")
+                            scheduleRearm(300L)
+                        }
                         text.isNotEmpty() -> onPhrase(text)
                         heard.isNotEmpty() -> submitAfter(0L)
                         else -> scheduleRearm(100L)

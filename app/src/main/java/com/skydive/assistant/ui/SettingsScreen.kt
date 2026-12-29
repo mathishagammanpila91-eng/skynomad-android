@@ -190,6 +190,19 @@ fun SettingsScreen(
         }
 
         item {
+            SettingsCard("Online voice (Fish Audio, free)", "Sends what you say to Fish Audio through your OpenRouter key.") {
+                ToggleRow("Listen with Fish Audio", settings.fishVoice) { v -> onUpdate { it.copy(fishVoice = v) } }
+                Text(
+                    if (!settings.onOpenRouter) "Needs OpenRouter as your AI provider, with its key."
+                    else "Your voice leaves the phone. If it is offline or out of free requests, Skynomad uses Whisper or the phone's own recognition. " +
+                        "Not used for \"Hey Skynomad\", sign-ins, payments or blocked apps.",
+                    color = SkydiveMuted,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        item {
             SettingsCard("Backup", "Settings, notes, reminders, shortcuts and nicknames in one file.") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onBackup, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, SkydiveBorder)) { Text("Save backup", color = SkydiveText) }

@@ -83,7 +83,14 @@ class WhisperEar(context: Context) {
      * and null when Whisper itself failed. Nothing is called after [stop].
      */
     @SuppressLint("MissingPermission")
-    fun listen(language: String, onSpeech: () -> Unit, onLevel: (Float) -> Unit, onThinking: () -> Unit, onText: (String?) -> Unit) {
+    fun listen(
+        language: String,
+        onSpeech: () -> Unit,
+        onLevel: (Float) -> Unit,
+        onThinking: () -> Unit,
+        online: ((FloatArray) -> String?)? = null,
+        onText: (String?) -> Unit
+    ) {
         val mine = ++turn
         Thread {
             val result = runCatching {
@@ -91,7 +98,8 @@ class WhisperEar(context: Context) {
                 if (mine != turn) return@Thread
                 if (samples.isEmpty()) "" else {
                     onThinking()
-                    transcribe(samples, language)
+                    // Online first when asked for; the phone's Whisper is the fallback.
+                    online?.invoke(samples) ?: if (ready()) transcribe(samples, language) else return@runCatching null
                 }
             }.getOrNull()
             if (mine == turn) onText(result)

@@ -14,7 +14,7 @@ android {
     }
     flavorDimensions += "kind"
     productFlavors {
-        mapOf("demobank" to "Demo Bank", "shop" to "Demo Shop", "login" to "Demo Login", "chat" to "Demo Chat", "mail" to "Demo Mail").forEach { (kind, title) ->
+        mapOf("demobank" to "Acme Bank", "shop" to "Acme Shop", "login" to "Acme Login", "chat" to "Acme Chat", "mail" to "Acme Mail").forEach { (kind, title) ->
             create(kind) {
                 dimension = "kind"
                 applicationIdSuffix = ".$kind"

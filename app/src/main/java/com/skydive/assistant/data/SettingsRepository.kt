@@ -45,7 +45,8 @@ class SettingsRepository(context: Context) {
             wakeWord = prefs.getBoolean("wake_word", false),
             turbo = prefs.getBoolean("turbo", false),
             strength = prefs.getString("strength", "AUTO") ?: "AUTO",
-            whisper = prefs.getBoolean("whisper", false)
+            whisper = prefs.getBoolean("whisper", false),
+            fishVoice = prefs.getBoolean("fish_voice", false)
         )
     }
 
@@ -75,6 +76,7 @@ class SettingsRepository(context: Context) {
             .putBoolean("turbo", next.turbo)
             .putString("strength", next.strength)
             .putBoolean("whisper", next.whisper)
+            .putBoolean("fish_voice", next.fishVoice)
             .apply()
         if (next.apiKey != before.apiKey) keys.write(next.apiKey)
     }

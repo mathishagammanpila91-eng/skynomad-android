@@ -149,6 +149,7 @@ data class SkydiveSettings(
     val turbo: Boolean = false, // skip the cursor glide
     val strength: String = "AUTO", // a Strength name
     val whisper: Boolean = false, // listen with Whisper once its model is downloaded
+    val fishVoice: Boolean = false, // send speech to Fish Audio's free model through OpenRouter
     val effort: String = "" // how hard the model thinks; set per request, never saved
 ) {
     val onOpenRouter: Boolean get() = "openrouter.ai" in baseUrl
