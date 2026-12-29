@@ -1,5 +1,7 @@
 package com.skydive.assistant.ui
 
+import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -99,6 +101,23 @@ class MainActivity : ComponentActivity() {
         Toast.makeText(this, if (ok) "Backup saved" else "Couldn't save the backup", Toast.LENGTH_LONG).show()
     }
 
+    private var modelStatus by mutableStateOf("")
+
+    private fun showModelStatus() {
+        val model = SkydiveApp.instance.agentEngine.localModel
+        modelStatus = if (model.available()) "Ready (${model.sizeMb()} MB)" else "No model yet"
+    }
+
+    private val modelOpener = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@registerForActivityResult
+        modelStatus = "Copying the model. This can take a few minutes."
+        lifecycleScope.launch {
+            val ok = SkydiveApp.instance.agentEngine.localModel.import(uri)
+            showModelStatus()
+            if (!ok) Toast.makeText(this@MainActivity, "That isn't a .litertlm model file.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private val backupOpener = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@registerForActivityResult
         val app = SkydiveApp.instance
@@ -140,6 +159,7 @@ class MainActivity : ComponentActivity() {
         val app = SkydiveApp.instance
         askFor(intent)
 
+        showModelStatus()
         setContent {
             SkydiveTheme {
                 val state by app.sessionManager.state.collectAsState()
@@ -260,7 +280,15 @@ class MainActivity : ComponentActivity() {
                                 onUpdate = { transform -> app.settingsRepository.update(transform) },
                                 onResetMemory = { app.settingsRepository.resetMemory() },
                                 onBackup = { tryPicker { backupSaver.launch("skynomad-backup.json") } },
-                                onRestore = { tryPicker { backupOpener.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) } }
+                                onRestore = { tryPicker { backupOpener.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) } },
+                                modelStatus = modelStatus,
+                                onPickModel = { tryPicker { modelOpener.launch(arrayOf("*/*")) } },
+                                onRemoveModel = {
+                                    lifecycleScope.launch {
+                                        app.agentEngine.localModel.remove()
+                                        showModelStatus()
+                                    }
+                                }
                             )
 
                             3 -> SavedScreen(

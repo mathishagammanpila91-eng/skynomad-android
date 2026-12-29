@@ -41,6 +41,13 @@ class AnnotationOverlayView(context: Context) : View(context) {
         style = Paint.Style.FILL
     }
     private val rectF = RectF()
+    private val numberBack = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6FACC15.toInt() }
+    private val numberText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF000000.toInt()
+        textSize = 12f * density
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
     private val arrowPath = Path()
 
     private val ticker = object : Runnable {
@@ -90,6 +97,13 @@ class AnnotationOverlayView(context: Context) : View(context) {
             fillPaint.color = Color.argb(30, Color.red(c), Color.green(c), Color.blue(c))
 
             when (val shape = item.shape) {
+                is AnnotationShape.Number -> {
+                    val radius = 11f * density
+                    val cx = shape.cx.coerceAtLeast(radius)
+                    val cy = shape.cy.coerceAtLeast(radius)
+                    canvas.drawCircle(cx, cy, radius, numberBack)
+                    canvas.drawText(shape.number.toString(), cx, cy + 4.5f * density, numberText)
+                }
                 is AnnotationShape.Circle -> {
                     val r = shape.radius * (0.65f + 0.35f * ease) + pulse * 3f * density
                     canvas.drawCircle(shape.cx, shape.cy, r, fillPaint)

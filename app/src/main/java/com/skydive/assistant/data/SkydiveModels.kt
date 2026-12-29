@@ -93,6 +93,8 @@ sealed class AnnotationShape {
     data class Circle(val cx: Float, val cy: Float, val radius: Float) : AnnotationShape()
     data class Box(val rect: Rect) : AnnotationShape()
     data class Arrow(val startX: Float, val startY: Float, val endX: Float, val endY: Float) : AnnotationShape()
+    /** The number to say in "tap 7". */
+    data class Number(val cx: Float, val cy: Float, val number: Int) : AnnotationShape()
 }
 
 data class AnnotationItem(
@@ -141,7 +143,8 @@ data class SkydiveSettings(
     val modelName: String = AiProvider.OPENAI.defaultModel,
     val keepLocalTranscript: Boolean = true,
     val voiceLanguage: String = "", // empty = the phone's language
-    val wakeWord: Boolean = false
+    val wakeWord: Boolean = false,
+    val turbo: Boolean = false // skip the cursor glide
 ) {
     /** A key is set, or the model runs locally and needs none. */
     val aiReady: Boolean
@@ -235,6 +238,13 @@ sealed class AgentAction {
 
     data object CheckUpdate : AgentAction()
     data object CheckSetup : AgentAction()
+    data class ShowNumbers(val on: Boolean) : AgentAction()
+    data class Turbo(val on: Boolean) : AgentAction()
+    data class WriteFile(val name: String, val text: String) : AgentAction()
+    data class ReadFile(val name: String) : AgentAction()
+    data class CodeTemplate(val language: String, val name: String) : AgentAction()
+    data class Sketch(val title: String, val steps: List<String>) : AgentAction()
+    data class WebLookup(val query: String) : AgentAction()
     data class VoiceLanguage(val tag: String) : AgentAction()
     data class WakeWord(val on: Boolean) : AgentAction()
 

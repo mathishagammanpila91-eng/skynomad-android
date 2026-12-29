@@ -31,6 +31,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,7 +58,10 @@ fun SettingsScreen(
     onUpdate: ((SkydiveSettings) -> SkydiveSettings) -> Unit,
     onResetMemory: () -> Unit,
     onBackup: () -> Unit,
-    onRestore: () -> Unit
+    onRestore: () -> Unit,
+    modelStatus: String,
+    onPickModel: () -> Unit,
+    onRemoveModel: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -129,30 +133,23 @@ fun SettingsScreen(
                 ToggleRow("Attach live screen image for Vision AI", settings.useVisionWhenAvailable) { v ->
                     onUpdate { it.copy(useVisionWhenAvailable = v) }
                 }
+                ToggleRow("Turbo: press without moving the cursor first", settings.turbo) { v -> onUpdate { it.copy(turbo = v) } }
+            }
+        }
+
+        item {
+            SettingsCard("Model on this phone (Gemma)", "Tried after Skynomad's own rules and before the online AI. Nothing leaves the phone.") {
+                Text(modelStatus, color = SkydiveText, fontSize = 13.sp)
+                Text("Pick a .litertlm file you downloaded, for example Gemma from huggingface.co/litert-community.", color = SkydiveMuted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onPickModel) { Text("Choose model file", color = SkydiveCyan) }
+                    TextButton(onClick = onRemoveModel) { Text("Remove", color = SkydiveMuted) }
+                }
             }
         }
 
         item {
             SettingsCard("Voice", "Language and hands-free listening.") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("" to "Phone language", "si-LK" to "සිංහල (Sinhala)").forEach { (tag, label) ->
-                        FilterChip(
-                            selected = settings.voiceLanguage == tag,
-                            onClick = { onUpdate { it.copy(voiceLanguage = tag) } },
-                            label = { Text(label, fontSize = 12.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SkydiveBlue.copy(alpha = 0.35f),
-                                selectedLabelColor = SkydiveCyan
-                            )
-                        )
-                    }
-                }
-                Text(
-                    "Sinhala needs a phone speech service that supports it. Everyday commands work directly; longer ones need the AI.",
-                    color = SkydiveMuted,
-                    fontSize = 12.sp
-                )
-                Spacer(Modifier.height(6.dp))
                 ToggleRow("Hands-free: \"Hey Skynomad\"", settings.wakeWord) { v -> onUpdate { it.copy(wakeWord = v) } }
                 Text(
                     "Keeps the microphone on while the floating bar is open, which uses more battery. What is heard before \"Hey Skynomad\" is not kept. " +

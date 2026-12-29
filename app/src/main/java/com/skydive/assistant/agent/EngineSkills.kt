@@ -30,6 +30,7 @@ import com.skydive.assistant.data.Note
 import com.skydive.assistant.data.OfficeEdit
 import com.skydive.assistant.data.OfficeKind
 import com.skydive.assistant.data.ScreenNode
+import com.skydive.assistant.data.FileQuery
 import com.skydive.assistant.service.NotificationReader
 import com.skydive.assistant.service.PhoneFiles
 import com.skydive.assistant.service.Reminders
@@ -138,6 +139,27 @@ internal suspend fun SkydiveAgentEngine.runSkill(action: AgentAction, speed: Act
             report(if (notes.isEmpty()) "You have no notes." else "You have ${count(notes.size, "note")}. " + notes.take(5).joinToString(" ") { sentence(it.text) })
         }
         is AgentAction.FindFile -> findFile(action)
+        is AgentAction.ReadFile -> readFile(action.name)
+        is AgentAction.WriteFile -> {
+            val name = if ('.' in action.name) action.name else "${action.name}.txt"
+            saveAndOpen(name, "text/plain", action.text.toByteArray())
+        }
+        is AgentAction.CodeTemplate -> Extras.code(action.language, action.name).let { (name, body) -> saveAndOpen(name, "text/plain", body.toByteArray()) }
+        is AgentAction.Sketch -> saveAndOpen("${action.title.ifBlank { "Sketch" }}.png", "image/png", Extras.sketch(action.title, action.steps))
+        is AgentAction.WebLookup -> {
+            acting("Looking it up")
+            val answer = Extras.lookUp(action.query)
+            if (answer != null) report(answer) else {
+                runCatching { start(Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/?q=${Uri.encode(action.query)}"))) }
+                    .onFailure { throw fail("I couldn't look that up.") }
+                report("I opened a web search for ${action.query}.")
+            }
+        }
+        is AgentAction.ShowNumbers -> if (action.on) showNumbers() else { hideNumbers(); report("Numbers hidden.") }
+        is AgentAction.Turbo -> {
+            settingsRepository.update { it.copy(turbo = action.on) }
+            report(if (action.on) "Turbo is on. I'll press without moving the cursor first." else "Turbo is off.")
+        }
         is AgentAction.SaveShortcut -> {
             library.update { it.copy(shortcuts = it.shortcuts + (action.name to action.steps)) }
             report("Saved. When you say \"${action.name}\", I'll ${action.steps}.")
@@ -189,7 +211,7 @@ internal suspend fun SkydiveAgentEngine.runSkill(action: AgentAction, speed: Act
         }
         is AgentAction.VoiceLanguage -> {
             settingsRepository.update { it.copy(voiceLanguage = action.tag) }
-            report(if (action.tag.isEmpty()) "I'm listening in the phone's language again." else "I'm listening in Sinhala now.")
+            report("I'm listening in the phone's language.")
         }
         is AgentAction.WakeWord -> {
             settingsRepository.update { it.copy(wakeWord = action.on) }
@@ -269,7 +291,16 @@ private suspend fun SkydiveAgentEngine.who(name: String, question: String): Stri
     return contact
 }
 
+/** The phone's own model answers first; the online AI only when it can't. */
 private suspend fun SkydiveAgentEngine.ask(system: String, text: String): String {
+    if (localModel.available()) {
+        acting("Thinking on the phone")
+        localModel.ask("$system\n\n$text")?.let { return it.trim() }
+    }
+    return askOnline(system, text)
+}
+
+private suspend fun SkydiveAgentEngine.askOnline(system: String, text: String): String {
     val settings = settingsRepository.settings.value
     if (!settings.aiReady) throw fail("I need the AI for that. Add an API key in Skynomad's settings.")
     acting("Asking ${settings.modelName}")
@@ -279,9 +310,14 @@ private suspend fun SkydiveAgentEngine.ask(system: String, text: String): String
     }.trim().ifBlank { throw fail("The AI gave an empty answer. Please try again.") }
 }
 
+private fun jsonIn(raw: String): JSONObject? =
+    runCatching { JSONObject(raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1)) }.getOrNull()
+
 private suspend fun SkydiveAgentEngine.askJson(system: String, text: String): JSONObject {
-    val raw = ask("$system Answer with one JSON object only.", text)
-    return runCatching { JSONObject(raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1)) }.getOrElse { throw fail("The AI's answer didn't make sense. Please try again.") }
+    val prompt = "$system Answer with one JSON object only."
+    // A small model often gets the shape wrong: then the online AI writes it instead.
+    if (localModel.available()) localModel.ask("$prompt\n\n$text")?.let(::jsonIn)?.takeIf { it.has("rows") || it.has("slides") || !settingsRepository.settings.value.aiReady }?.let { return it }
+    return jsonIn(askOnline(prompt, text)) ?: throw fail("The AI's answer didn't make sense. Please try again.")
 }
 
 // ---- WhatsApp ----
@@ -614,6 +650,28 @@ private suspend fun SkydiveAgentEngine.addEvent(action: AgentAction.AddEvent, sp
 
 private fun allFiles(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
 
+private suspend fun SkydiveAgentEngine.saveAndOpen(name: String, mime: String, data: ByteArray) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) requireFiles()
+    val safe = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").trim(' ', '.').take(60).ifBlank { "Skynomad.txt" }
+    val files = PhoneFiles(context)
+    val file = runCatching { withContext(Dispatchers.IO) { files.create(safe, mime, data) } }.getOrElse { throw fail("I couldn't save the file: ${it.message}") }
+    val opened = files.open(file)
+    report("Saved ${file.name} in Downloads, Skynomad folder." + if (opened) "" else " No app here can open it.")
+}
+
+private suspend fun SkydiveAgentEngine.readFile(name: String) {
+    requireFiles()
+    val files = PhoneFiles(context)
+    val words = name.lowercase().split(' ', '.').filter { it.isNotBlank() }
+    val found = withContext(Dispatchers.IO) { files.find(FileQuery(words = words)) }.firstOrNull() ?: throw fail("I couldn't find a file called $name.")
+    if (!found.mime.startsWith("text/") && !found.name.substringAfterLast('.').lowercase().matches(Regex("txt|md|csv|log|json|xml|py|kt|java|js|html|sh"))) {
+        if (!files.open(found)) throw fail("I found ${found.name}, but I can only read plain text files aloud.")
+        return report("Opened ${found.name}.")
+    }
+    val text = withContext(Dispatchers.IO) { files.read(found.uri).decodeToString().trim() }
+    report(if (text.isEmpty()) "${found.name} is empty." else "${found.name}: ${text.take(600)}" + if (text.length > 600) " … and more." else "")
+}
+
 private suspend fun SkydiveAgentEngine.requireFiles() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         if (!allFiles()) needAccess(PermissionHelper.allFilesIntent(context), "Allow access to files for Skynomad, then ask again.")
@@ -638,7 +696,7 @@ private const val DECK_PROMPT = "You write presentations. Reply as {\"name\":\"s
 private suspend fun SkydiveAgentEngine.createOffice(action: AgentAction.CreateOffice) {
     val excel = action.kind == OfficeKind.EXCEL
     val topic = action.topic.replaceFirstChar { it.uppercase() }
-    val useAi = settingsRepository.settings.value.aiReady && topic.isNotBlank()
+    val useAi = (settingsRepository.settings.value.aiReady || localModel.available()) && topic.isNotBlank()
     var name = topic.ifBlank { if (excel) "Spreadsheet" else "Presentation" }
     acting("Creating $name")
     val bytes = if (useAi) {

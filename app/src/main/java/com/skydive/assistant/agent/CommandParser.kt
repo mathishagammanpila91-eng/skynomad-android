@@ -261,9 +261,9 @@ object CommandParser {
 
     private fun bare(s: String) = s.lowercase().replace('’', '\'').replace(Regex("[^\\p{L}\\p{M}\\p{N}\u200D' ]"), " ").replace(Regex("\\s+"), " ").trim()
 
-    private val yes = rx("""(?:(?:yes|yeah|yep|yup|sure|ok|okay|confirm|approve|approved|please|go ahead|do it|send it|send|correct|ඔව්|හරි|යවන්න)\s*)+""")
-    private val no = rx("""(?:(?:no|nope|cancel|stop|don't|do not|never mind|nevermind|wait)\b|නැහැ|නෑ|එපා).*""")
-    private val stop = rx("""(?:(?:please|ok|okay|hey|skynomad)\s+)*(?:stop|cancel|abort|never mind|nevermind|නවත්වන්න|නවතින්න)(?:\s+(?:it|that|this|now|please|the task|everything|skynomad|stop))*""")
+    private val yes = rx("""(?:(?:yes|yeah|yep|yup|sure|ok|okay|confirm|approve|approved|please|go ahead|do it|send it|send|correct)\s*)+""")
+    private val no = rx("""(?:(?:no|nope|cancel|stop|don't|do not|never mind|nevermind|wait)\b).*""")
+    private val stop = rx("""(?:(?:please|ok|okay|hey|skynomad)\s+)*(?:stop|cancel|abort|never mind|nevermind)(?:\s+(?:it|that|this|now|please|the task|everything|skynomad|stop))*""")
     private val resume = rx("""(?:resume|continue|carry on|keep going|go on)(?:\s+(?:please|it|the task|now))*""")
     private val correction = rx("""(?:no|actually|instead|wait|also|sorry|i mean|i meant|not)\b.+""")
     private val continuation = rx("""^(?:and\s+then|and|then)\s+(?=\S)""")
@@ -285,7 +285,7 @@ object CommandParser {
     /** What follows "Hey Skynomad" (may be empty), or null when it wasn't said. Allows for common mishearings. */
     fun afterWakeWord(s: String): String? = wake.find(s.trim())?.groupValues?.get(1)?.trim()
 
-    private val command = rx("""(?:go|open|launch|start|switch|send|message|text|search|find|look|play|set|reduce|decrease|lower|increase|raise|turn|mute|dim|type|write|scroll|swipe|tap|click|press|take|close|call|show|read|clear|tell|let|remind|wake|create|make|add|put|write|text|email|navigate|pause|skip|summari[sz]e|translate|reply|share|video|note|undo|change|repeat|do|check|drive|give|get|start|resume|next)\b.*""")
+    private val command = rx("""(?:go|open|launch|start|switch|send|message|text|search|find|look|play|set|reduce|decrease|lower|increase|raise|turn|mute|dim|type|write|scroll|swipe|tap|click|press|take|close|call|show|read|clear|tell|let|remind|wake|create|make|add|put|write|text|email|navigate|pause|skip|summari[sz]e|translate|reply|share|video|note|undo|change|repeat|do|check|drive|give|get|start|resume|next|sketch|draw|hold|hide)\b.*""")
 
     /** true = approve, false = reject, null = unclear (never guess an approval). */
     fun yesNo(s: String): Boolean? = bare(s).let { if (no.matches(it)) false else if (yes.matches(it)) true else null }

@@ -16,7 +16,6 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
 import com.skydive.assistant.agent.CommandParser
-import com.skydive.assistant.agent.SinhalaCommands
 import com.skydive.assistant.data.AgentStatus
 import com.skydive.assistant.data.SessionManager
 import com.skydive.assistant.data.SettingsRepository
@@ -373,7 +372,6 @@ class VoiceController(
                             SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
                             SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> if (!useDefaultLanguage) {
                                 useDefaultLanguage = true
-                                if (lastLanguage.isNotEmpty()) sessionManager.log("agent", "This phone's speech service doesn't offer Sinhala, so I'm listening in the phone's language.")
                                 scheduleRearm(300L)
                                 return
                             }
@@ -518,8 +516,6 @@ class VoiceController(
             mainHandler.removeCallbacks(speechWatchdog)
             mainHandler.postDelayed(speechWatchdog, 5_000L + message.length * 120L)
             val ok = runCatching {
-                val wanted = if (SinhalaCommands.isSinhala(message)) Locale("si", "LK") else Locale.getDefault()
-                if ((tts?.isLanguageAvailable(wanted) ?: -2) >= TextToSpeech.LANG_AVAILABLE) tts?.language = wanted
                 tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "skynomad_${UUID.randomUUID()}")
             }.getOrNull()
             if (ok != TextToSpeech.SUCCESS) {

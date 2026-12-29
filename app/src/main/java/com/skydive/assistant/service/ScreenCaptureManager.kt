@@ -4,6 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -96,7 +99,8 @@ class ScreenCaptureManager(
         sessionManager.updateState { it.copy(isMediaProjectionReady = false) }
     }
 
-    suspend fun captureJpegBase64(maxWidth: Int = 720, quality: Int = 62): String? {
+    /** [zoom] = a point to show close up instead of the whole screen. */
+    suspend fun captureJpegBase64(maxWidth: Int = 720, quality: Int = 62, zoom: Pair<Float, Float>? = null): String? {
         // Prefer Android 11+ Accessibility takeScreenshot when connected (no separate projection needed)
         val a11y = SkydiveAccessibilityService.instance
         if (a11y != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -106,7 +110,7 @@ class ScreenCaptureManager(
                 }
             }
             if (a11yBmp != null) {
-                return encodeScaledJpeg(a11yBmp, maxWidth, quality).also { a11yBmp.recycle() }
+                return encodeScaledJpeg(a11yBmp, maxWidth, quality, zoom).also { a11yBmp.recycle() }
             }
         }
 
@@ -127,7 +131,7 @@ class ScreenCaptureManager(
             bitmap.copyPixelsFromBuffer(buffer)
             val cropped = Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
             if (cropped !== bitmap) bitmap.recycle()
-            encodeScaledJpeg(cropped, maxWidth, quality).also { cropped.recycle() }
+            encodeScaledJpeg(cropped, maxWidth, quality, zoom).also { cropped.recycle() }
         } catch (_: Throwable) {
             null
         } finally {
@@ -135,14 +139,42 @@ class ScreenCaptureManager(
         }
     }
 
-    private fun encodeScaledJpeg(source: Bitmap, maxWidth: Int, quality: Int): String {
-        val targetBmp = if (source.width > maxWidth) {
-            val ratio = maxWidth.toFloat() / source.width
-            Bitmap.createScaledBitmap(source, maxWidth, (source.height * ratio).toInt().coerceAtLeast(1), true)
-        } else source
+    /** Scales (or crops for a close-up) and draws a faint grid marked 0 to 1000, which makes spots easier to name. */
+    private fun encodeScaledJpeg(source: Bitmap, maxWidth: Int, quality: Int, zoom: Pair<Float, Float>?): String {
+        var left = 0
+        var top = 0
+        var width = source.width
+        var height = source.height
+        if (zoom != null) {
+            width = source.width * 2 / 5
+            height = width
+            left = (zoom.first.toInt() - width / 2).coerceIn(0, source.width - width)
+            top = (zoom.second.toInt() - height / 2).coerceIn(0, (source.height - height).coerceAtLeast(0))
+            height = height.coerceAtMost(source.height)
+        }
+        val part = Bitmap.createBitmap(source, left, top, width, height)
+        val ratio = if (part.width > maxWidth || zoom != null) maxWidth.toFloat() / part.width else 1f
+        val scaled = Bitmap.createScaledBitmap(part, (part.width * ratio).toInt(), (part.height * ratio).toInt().coerceAtLeast(1), true)
+        val target = if (scaled.isMutable) scaled else scaled.copy(Bitmap.Config.ARGB_8888, true)
+
+        val canvas = Canvas(target)
+        val paint = Paint().apply { color = Color.argb(70, 255, 0, 255); strokeWidth = 1f; textSize = 14f }
+        for (mark in 100..900 step 100) {
+            val x = (source.width * mark / 1000f - left) * ratio
+            val y = (source.height * mark / 1000f - top) * ratio
+            if (x in 0f..target.width.toFloat()) {
+                canvas.drawLine(x, 0f, x, target.height.toFloat(), paint)
+                canvas.drawText("$mark", x + 2f, 14f, paint)
+            }
+            if (y in 0f..target.height.toFloat()) {
+                canvas.drawLine(0f, y, target.width.toFloat(), y, paint)
+                canvas.drawText("$mark", 2f, y - 2f, paint)
+            }
+        }
+
         val out = ByteArrayOutputStream()
-        targetBmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
-        if (targetBmp !== source) targetBmp.recycle()
+        target.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        for (made in listOf(part, scaled, target).distinct()) if (made !== source) made.recycle()
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 }

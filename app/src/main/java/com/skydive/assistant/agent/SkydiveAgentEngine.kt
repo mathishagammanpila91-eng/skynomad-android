@@ -12,6 +12,7 @@ import com.skydive.assistant.data.AnnotationItem
 import com.skydive.assistant.data.AnnotationShape
 import com.skydive.assistant.data.ConfirmsItself
 import com.skydive.assistant.data.ExecutionMode
+import com.skydive.assistant.data.LevelChange
 import com.skydive.assistant.data.Library
 import com.skydive.assistant.data.SafetyPrompt
 import com.skydive.assistant.data.ScreenNode
@@ -23,6 +24,7 @@ import com.skydive.assistant.service.DeviceControls
 import com.skydive.assistant.service.ScreenCaptureManager
 import com.skydive.assistant.service.SkydiveAccessibilityService
 import com.skydive.assistant.voice.VoiceController
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +53,14 @@ class SkydiveAgentEngine(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val localRouter = FastLocalRouter(context)
     internal val visionClient = VisionAgentClient()
+    internal val localModel = LocalModel(context)
+
+    /** The elements behind the numbers on screen, so "tap 7" means the one the user saw. */
+    private var numbered: List<ScreenNode> = emptyList()
+
+    /** The last scroll or level change, which "again" or "a little more" repeats for a few seconds. */
+    private var nudge: AgentAction? = null
+    private var nudgeAt = 0L
 
     private var activeJob: Job? = null
     private var safetyGate: CompletableDeferred<Boolean>? = null
@@ -119,6 +129,7 @@ class SkydiveAgentEngine(
             voiceController.speak("Stopped.")
             return
         }
+        if (answerQuickly(clean) || repeatNudge(clean)) return
         questionGate?.let {
             sessionManager.log("user", clean)
             it.complete(clean)
@@ -159,6 +170,93 @@ class SkydiveAgentEngine(
         library.update { it.copy(lastCommand = goal) }
         // A shortcut's steps are used as they are, so one shortcut can't loop into another.
         startTask(library.shortcut(goal) ?: goal, keepHistory = false)
+    }
+
+    /** "Is it done?" and "is this risky?" are answered here, without any model. */
+    private fun answerQuickly(clean: String): Boolean {
+        val asked = clean.lowercase().trim(' ', '?', '.', '!')
+        val state = sessionManager.state.value
+        val answer = when {
+            asked.matches(Regex("(is (it|that) (done|finished)|did (it|that) work|are you (done|finished))( yet)?")) -> when {
+                activeJob?.isActive == true -> "Not yet. ${state.statusDetail}."
+                pausedTaskGoal != null -> "No, it's unfinished. Say continue to carry on."
+                else -> state.latestReply.ifBlank { "Nothing is running." }
+            }
+            asked.matches(Regex("is (this|that|it) (risky|safe|dangerous)")) ->
+                state.pendingSafetyPrompt?.let { "Yes, check it first: ${it.actionSummary}. ${it.reason}" }
+                    ?: "Nothing risky is waiting. I'll ask before sending, deleting or paying."
+            else -> return false
+        }
+        sessionManager.log("agent", answer)
+        sessionManager.updateState { it.copy(latestReply = answer) }
+        voiceController.speak(answer)
+        return true
+    }
+
+    /** "Again" or "a little more" right after a scroll or a level change: done on the spot. */
+    private fun repeatNudge(clean: String): Boolean {
+        val last = nudge ?: return false
+        if (activeJob?.isActive == true || System.currentTimeMillis() - nudgeAt > 15_000L) return false
+        val said = clean.lowercase().trim(' ', '?', '.', '!').removeSuffix(" please")
+        val more = said.matches(Regex("(a )?(little|bit)( bit)?( more)?|(a )?(little |bit )?more|some more"))
+        if (!more && !said.matches(Regex("again|once more|do that again"))) return false
+        val action = if (more && last is AgentAction.SetLevel) {
+            val down = (last.change as? LevelChange.By)?.let { it.percent < 0 } == true
+            AgentAction.SetLevel(last.target, LevelChange.By(if (down) -10 else 10))
+        } else last
+        sessionManager.log("user", clean)
+        outcomes.clear()
+        activeJob = scope.launch {
+            try {
+                executeSingleAction(action, emptyList())
+                if (outcomes.isNotEmpty()) finishTask(outcomes.joinToString(" ")) else finishIdle("Done.")
+            } catch (e: StepFailed) {
+                finishTask(e.message.orEmpty())
+            }
+        }
+        return true
+    }
+
+    private fun showNumbersNow() {
+        sessionManager.clearAnnotations()
+        val nodes = SkydiveAccessibilityService.instance?.snapshotScreenNodes().orEmpty()
+        numbered = nodes.filter { it.clickable || it.editable || it.checkable }.take(60).mapIndexed { i, n -> n.copy(id = i + 1) }
+        numbered.forEach { n ->
+            sessionManager.addAnnotation(
+                AnnotationItem(
+                    id = UUID.randomUUID().toString(),
+                    shape = AnnotationShape.Number(n.bounds.left.toFloat(), n.bounds.top.toFloat(), n.id),
+                    accentColor = Color.parseColor("#FACC15"),
+                    anchorX = n.centerX,
+                    anchorY = n.centerY
+                )
+            )
+        }
+    }
+
+    internal fun showNumbers() {
+        showNumbersNow()
+        report(if (numbered.isEmpty()) "I can't see any buttons here." else "Say tap and the number.")
+    }
+
+    internal fun hideNumbers() {
+        if (numbered.isEmpty()) return
+        numbered = emptyList()
+        sessionManager.clearAnnotations()
+    }
+
+    /** "Tap 7" while the numbers are showing. */
+    private fun numberPlan(goal: String): AgentStepPlan? {
+        if (numbered.isEmpty()) return null
+        val m = Regex("(tap|press|click|hold)\\s+(?:on\\s+)?(?:number\\s+)?(\\w+)", RegexOption.IGNORE_CASE)
+            .matchEntire(goal.trim(' ', '.', '!')) ?: return null
+        val said = m.groupValues[2].lowercase()
+        val number = said.toIntOrNull() ?: (NUMBER_WORDS.indexOf(said) + 1)
+        val node = numbered.getOrNull(number - 1) ?: return null
+        val action = if (m.groupValues[1].equals("hold", true)) AgentAction.LongPress(node.centerX, node.centerY, node.label)
+        else AgentAction.Tap(node.centerX, node.centerY, node.label)
+        hideNumbers()
+        return AgentStepPlan(thought = goal, actions = listOf(action), finished = true)
     }
 
     /** [keepHistory] = continuing an earlier goal: goes to the AI, which can see what was already done. */
@@ -286,20 +384,11 @@ class SkydiveAgentEngine(
         waitedForUserMs = 0L
         val settings = settingsRepository.settings.value
 
-        if (!skipLocal && SinhalaCommands.isSinhala(spoken)) {
-            // Common commands work without the AI; the AI puts the rest into English, names and messages untouched.
-            goal = SinhalaCommands.toEnglish(spoken) ?: if (!settings.aiReady) spoken else {
-                sessionManager.updateState { it.copy(statusDetail = "Understanding Sinhala") }
-                visionClient.complete(settings, SinhalaCommands.PROMPT, spoken).getOrNull()?.trim()?.lineSequence()?.firstOrNull()?.trim('"')?.ifBlank { null } ?: spoken
-            }
-            if (goal != spoken) sessionManager.log("agent", "Understood: $goal")
-        }
-
         if (!skipLocal) {
             val started = System.currentTimeMillis()
             val (w, h) = overlayController.getDisplaySize()
             val nodes = SkydiveAccessibilityService.instance?.snapshotScreenNodes() ?: emptyList()
-            val localPlan = localRouter.route(goal, nodes, w, h, settings.executionMode)
+            val localPlan = numberPlan(goal) ?: localRouter.route(goal, nodes, w, h, settings.executionMode)
             if (localPlan != null) {
                 sessionManager.recordLatency((System.currentTimeMillis() - started).coerceAtLeast(1L))
                 try {
@@ -309,24 +398,33 @@ class SkydiveAgentEngine(
                     else finishIdle(localPlan.reply.orEmpty().ifBlank { "Done." })
                 } catch (e: StepFailed) {
                     val msg = e.message.orEmpty()
-                    if (!e.tryAi || !settings.aiReady) return finishTask(msg)
+                    if (!e.tryAi || (!settings.aiReady && !localModel.available())) return finishTask(msg)
                     stepHistory.add("FAILED: $msg")
                 }
             }
         }
 
-        if (!settings.aiReady) {
-            val hint = "I can't do all of that without the AI. Add an API key in Skynomad's settings."
+        if (!settings.aiReady && !localModel.available()) {
+            val hint = "I can't do all of that without AI. Add an API key or a Gemma model in Skynomad's settings."
             sessionManager.updateState { it.copy(status = AgentStatus.IDLE) }
             return finishTask(hint)
         }
         if (SkydiveAccessibilityService.instance == null && settings.executionMode != ExecutionMode.GUIDE_ME) {
             return finishTask("Turn on Accessibility Screen Control for Skynomad so I can use the screen.")
         }
+        hideNumbers()
+
+        // Second in line: the phone's own model. It only gets the first try at a task.
+        if (!skipLocal && tryLocalModel(goal, settings)) return
+        if (!settings.aiReady) {
+            return finishTask("The model on this phone couldn't do that. Add an API key to let the online AI try.", unfinished = goal)
+        }
 
         val startedAt = System.currentTimeMillis()
         val stuck = StuckDetector()
         var idleTurns = 0
+        var fullList = false
+        var zoom: Pair<Float, Float>? = null
         for (step in 1..MAX_STEPS) {
             if (System.currentTimeMillis() - startedAt - waitedForUserMs > MAX_TASK_MS) {
                 return finishTask("I ran out of time before finishing. Say \"continue\" to keep going.", unfinished = goal)
@@ -337,67 +435,191 @@ class SkydiveAgentEngine(
             sessionManager.updateState {
                 it.copy(status = AgentStatus.THINKING, statusDetail = "Step $step · ${settings.modelName}")
             }
-
-            val planRes = planWithRetry(settings, goal, nodes, w, h, a11y?.getActivePackageName().orEmpty())
-            val plan = planRes.getOrElse {
-                val msg = it.message.orEmpty()
-                sessionManager.log("agent", msg)
-                return finishTask(
-                    when {
-                        msg.startsWith("HTTP 401") || msg.startsWith("HTTP 403") -> "The AI service rejected the API key. Check it in Skynomad's settings."
-                        msg.startsWith("HTTP 429") -> "The AI service says the limit is reached. Try again later."
-                        msg.startsWith("HTTP") -> "The AI service returned an error: ${msg.take(120)}"
-                        else -> "I couldn't reach the AI. Check the connection and say \"continue\"."
-                    },
-                    unfinished = goal
-                )
-            }
-
+            val image = if (settings.useVisionWhenAvailable) screenCaptureManager.captureJpegBase64(zoom = zoom) else null
+            zoom = null
+            val screen = lineScreen(nodes, w, h)
             val before = screenSignature(nodes)
-            val repeats = stuck.repeats(before, plan.actions)
-            if (repeats >= 3) return finishTask("I'm stuck: the same step keeps having no effect.", unfinished = goal)
 
-            val real = plan.actions.filterNot { it is AgentAction.Done }
+            val done = ArrayList<AgentAction>()
+            var summary: String? = null
+            var confirm: String? = null
+            var more = false
+            var lines = 0
+            var attempt = 0
+            val started = System.currentTimeMillis()
             try {
-                // Speaking mutes the mic, so only the first and last messages are spoken.
-                val approved = executePlan(plan, nodes, speakReply = step == 1 || plan.finished)
-                if (!approved) return finishTask("Cancelled.")
+                while (true) {
+                    try {
+                        visionClient.planLines(settings, goal, elementList(nodes, fullList), image, stepHistory, a11y?.getActivePackageName().orEmpty())
+                            .collect { raw ->
+                                if (summary != null || more) return@collect
+                                val line = LineCommands.parse(raw, screen) ?: return@collect
+                                if (lines++ == 0) sessionManager.recordLatency((System.currentTimeMillis() - started).coerceAtLeast(1L))
+                                when (line) {
+                                    is LineCommands.Line.Act -> {
+                                        if (!perform(line.action, nodes, confirm)) throw Declined()
+                                        confirm = null
+                                        done.add(line.action)
+                                    }
+                                    is LineCommands.Line.Confirm -> confirm = line.reason
+                                    is LineCommands.Line.Done -> summary = line.summary
+                                    is LineCommands.Line.Zoom -> zoom = line.x to line.y
+                                    is LineCommands.Line.Reject -> throw StepFailed(line.why)
+                                    LineCommands.Line.More -> more = true
+                                    LineCommands.Line.Pass -> Unit
+                                }
+                            }
+                        break
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: StepFailed) {
+                        throw e
+                    } catch (e: Declined) {
+                        throw e
+                    } catch (e: Exception) {
+                        val msg = e.message.orEmpty()
+                        // Once a line has run, asking again could do it twice.
+                        if (lines > 0 || ++attempt >= 4 || !CommandParser.isRetryable(msg)) {
+                            sessionManager.log("agent", msg)
+                            return finishTask(aiError(msg), unfinished = goal)
+                        }
+                        sessionManager.updateState { it.copy(statusDetail = "AI not responding · retry $attempt") }
+                        delay(1_000L shl (attempt - 1))
+                    }
+                }
+            } catch (_: Declined) {
+                return finishTask("Cancelled.")
             } catch (e: StepFailed) {
                 if (!e.tryAi) return finishTask(e.message.orEmpty())
                 stepHistory.add("FAILED: ${e.message}")
                 continue
             }
-            if (plan.finished) return finishIdle(plan.reply ?: "Done.")
-            if (real.isEmpty()) {
-                if (++idleTurns >= 2) return finishIdle(plan.reply ?: "I couldn't work out the next step.")
-                stepHistory.add("No action was given. Give the next action, or set finished to true.")
+
+            summary?.let {
+                voiceController.speak(it)
+                return finishIdle(it)
+            }
+            if (more && !fullList) {
+                fullList = true
+                continue
+            }
+            if (zoom != null) continue
+            if (done.isEmpty()) {
+                if (++idleTurns >= 2) return finishIdle("I couldn't work out the next step.")
+                stepHistory.add("No usable command was given. Write commands only, one per line.")
                 continue
             }
             idleTurns = 0
+            fullList = false
 
+            val repeats = stuck.repeats(before, done)
+            if (repeats >= 3) return finishTask("I'm stuck: the same step keeps having no effect.", unfinished = goal)
             val changed = waitForSettledScreen() != before
             stepHistory.add(if (changed) "-> the screen changed" else "-> the screen did NOT change")
             if (repeats > 0) stepHistory.add("This was already tried on the same screen. Try a different way.")
+            // A yes/no question costs far less than another full round of planning.
+            if (changed && isGoalDone(goal)) return finishIdle("Done.")
         }
         finishTask("I stopped after $MAX_STEPS steps without finishing. Say \"continue\" to keep going.", unfinished = goal)
     }
 
-    private suspend fun planWithRetry(
-        settings: SkydiveSettings, goal: String, nodes: List<ScreenNode>, w: Int, h: Int, app: String
-    ): Result<AgentStepPlan> {
-        var attempt = 0
-        while (true) {
-            val started = System.currentTimeMillis()
-            val screenshot = if (settings.useVisionWhenAvailable) screenCaptureManager.captureJpegBase64() else null
-            val res = visionClient.planNextStep(settings, goal, nodes, screenshot, w, h, stepHistory, app)
-            if (res.isSuccess) {
-                sessionManager.recordLatency((System.currentTimeMillis() - started).coerceAtLeast(1L))
-                return res
+    /** True when the task has been dealt with; false hands it on to the online AI. */
+    private suspend fun tryLocalModel(goal: String, settings: SkydiveSettings): Boolean {
+        if (!localModel.available()) return false
+        sessionManager.updateState { it.copy(status = AgentStatus.THINKING, statusDetail = "Thinking on the phone") }
+        val (w, h) = overlayController.getDisplaySize()
+        val nodes = SkydiveAccessibilityService.instance?.snapshotScreenNodes().orEmpty()
+        val guide = if (settings.executionMode == ExecutionMode.GUIDE_ME) "Never tap or type: only use circle, arrow, note and say.\n" else ""
+        val reply = localModel.ask(
+            "You operate an Android phone. Reply with commands only, one per line.\n${LineCommands.GRAMMAR}\n$guide" +
+                "If you are not sure how to do the whole goal, reply with exactly: pass\n\nGoal: $goal\nElements on screen:\n${elementList(nodes, false)}"
+        ) ?: return false
+        val screen = lineScreen(nodes, w, h)
+        val lines = reply.lines().mapNotNull { LineCommands.parse(it, screen) }
+        val tooHard = lines.none { it is LineCommands.Line.Act } ||
+            lines.any { it is LineCommands.Line.Pass || it is LineCommands.Line.More || it is LineCommands.Line.Zoom || it is LineCommands.Line.Reject }
+        if (tooHard) return false
+
+        var confirm: String? = null
+        try {
+            for (line in lines) when (line) {
+                is LineCommands.Line.Confirm -> confirm = line.reason
+                is LineCommands.Line.Act -> {
+                    if (!perform(line.action, nodes, confirm)) {
+                        finishTask("Cancelled.")
+                        return true
+                    }
+                    confirm = null
+                }
+                else -> Unit
             }
-            if (++attempt >= 4 || !CommandParser.isRetryable(res.exceptionOrNull()?.message)) return res
-            sessionManager.updateState { it.copy(statusDetail = "AI not responding · retry $attempt") }
-            delay(1_000L shl (attempt - 1))
+        } catch (e: StepFailed) {
+            if (!e.tryAi) {
+                finishTask(e.message.orEmpty())
+                return true
+            }
+            stepHistory.add("FAILED: ${e.message}")
+            return false
         }
+        waitForSettledScreen()
+        if (isGoalDone(goal)) {
+            finishIdle("Done.")
+            return true
+        }
+        if (!settings.aiReady) {
+            finishIdle("I did what I could on the phone. Check that it worked.")
+            return true
+        }
+        stepHistory.add("The phone's own model tried these steps, but the goal is not complete yet.")
+        return false
+    }
+
+    private class Declined : Exception()
+
+    /** One model-written action, through the same safety review as everything else. */
+    private suspend fun perform(action: AgentAction, nodes: List<ScreenNode>, confirm: String?): Boolean =
+        executePlan(
+            AgentStepPlan(thought = "", actions = listOf(action), isSensitive = confirm != null, sensitiveReason = confirm.orEmpty()),
+            nodes,
+            speakReply = false
+        )
+
+    private suspend fun isGoalDone(goal: String): Boolean {
+        val nodes = SkydiveAccessibilityService.instance?.snapshotScreenNodes() ?: return false
+        val question = "Goal: $goal\nSteps taken:\n${stepHistory.takeLast(6).joinToString("\n")}\nScreen now:\n${elementList(nodes, false)}\n" +
+            "Is the whole goal completely done? Answer yes or no. If unsure, answer no."
+        val settings = settingsRepository.settings.value
+        val answer = localModel.ask(question)
+            ?: if (settings.aiReady) visionClient.complete(settings, "Answer with one word: yes or no.", question).getOrNull() else null
+        return answer?.trim()?.startsWith("yes", ignoreCase = true) == true
+    }
+
+    /** Short by default: only what can be pressed. The full list is sent when the model asks. */
+    private fun elementList(nodes: List<ScreenNode>, full: Boolean): String {
+        val shown = if (full) nodes else nodes.filter { it.clickable || it.editable || it.checkable }.take(30)
+        return shown.joinToString("\n") {
+            "${it.id} ${it.shortType()} \"${it.label.ifBlank { it.viewId }.replace('\n', ' ').take(if (full) 90 else 40)}\""
+        }
+    }
+
+    private fun lineScreen(nodes: List<ScreenNode>, w: Int, h: Int): LineCommands.Screen {
+        val reach = (28 * context.resources.displayMetrics.density).toInt()
+        val buttons = nodes.filter { it.clickable || it.editable || it.checkable }
+        return LineCommands.Screen(
+            w, h,
+            element = { id -> nodes.firstOrNull { it.id == id }?.let { Triple(it.centerX, it.centerY, it.label) } },
+            // A game or drawing has no known buttons, so there is nothing to check a tap against.
+            nearButton = { x, y ->
+                buttons.isEmpty() || buttons.any { Rect(it.bounds).apply { inset(-reach, -reach) }.contains(x.toInt(), y.toInt()) }
+            }
+        )
+    }
+
+    private fun aiError(msg: String) = when {
+        msg.startsWith("HTTP 401") || msg.startsWith("HTTP 403") -> "The AI service rejected the API key. Check it in Skynomad's settings."
+        msg.startsWith("HTTP 429") -> "The AI service says the limit is reached. Try again later."
+        msg.startsWith("HTTP") -> "The AI service returned an error: ${msg.take(120)}"
+        else -> "I couldn't reach the AI. Check the connection and say \"continue\"."
     }
 
     internal fun screenSignature(nodes: List<ScreenNode>): Int =
@@ -499,6 +721,11 @@ class SkydiveAgentEngine(
         val speed = settingsRepository.settings.value.actionSpeed
         val a11y = SkydiveAccessibilityService.instance
         val accent = settingsRepository.settings.value.cursorColor
+        val turbo = settingsRepository.settings.value.turbo
+        if (action is AgentAction.Swipe || action is AgentAction.SetLevel) {
+            nudge = action
+            nudgeAt = System.currentTimeMillis()
+        }
 
         when (action) {
             is AgentAction.Tap -> {
@@ -506,7 +733,7 @@ class SkydiveAgentEngine(
                     it.copy(status = AgentStatus.ACTING, statusDetail = action.label.ifBlank { "Tapping" })
                 }
                 moveCursorAwait(action.x, action.y, speed.moveDurationMs, action.label.ifBlank { "Tap" })
-                delay(speed.preClickPauseMs)
+                if (!turbo) delay(speed.preClickPauseMs)
                 overlayController.pulseClick(action.x, action.y, longPress = false)
                 val ok = a11y?.performTap(action.x, action.y) ?: false
                 val logMsg = if (ok) "Tapped ${action.label.ifBlank { "(${action.x.toInt()},${action.y.toInt()})" }}"
@@ -975,6 +1202,7 @@ class SkydiveAgentEngine(
     }
 
     private suspend fun moveCursorAwait(x: Float, y: Float, durationMs: Long, label: String) {
+        if (settingsRepository.settings.value.turbo) return
         suspendCancellableCoroutine { cont ->
             overlayController.moveCursor(x, y, durationMs, label) {
                 if (cont.isActive) cont.resume(Unit)
@@ -1019,6 +1247,10 @@ class SkydiveAgentEngine(
     }
 
     private companion object {
+        val NUMBER_WORDS = listOf(
+            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+            "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"
+        )
         const val MAX_STEPS = 40
         const val MAX_TASK_MS = 6 * 60_000L
         const val YOUTUBE = "com.google.android.youtube"

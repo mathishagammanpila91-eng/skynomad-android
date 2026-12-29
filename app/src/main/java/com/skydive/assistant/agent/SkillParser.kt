@@ -19,7 +19,31 @@ object SkillParser {
 
     fun parse(raw: String, now: LocalDateTime): AgentAction? =
         media(raw) ?: controls(raw) ?: alarm(raw, now) ?: event(raw, now) ?: notifications(raw) ?: call(raw) ?: sms(raw) ?: email(raw) ?:
-        nickname(raw) ?: about(raw) ?: ai(raw) ?: createOffice(raw) ?: editOffice(raw) ?: file(raw, now) ?: directions(raw)
+        nickname(raw) ?: about(raw) ?: extras(raw) ?: ai(raw) ?: createOffice(raw) ?: editOffice(raw) ?: file(raw, now) ?: directions(raw)
+
+    // ---- Numbers, turbo, files, code, sketches, web ----
+
+    private val numberLabels = rx("""^(show|hide|clear|remove)\s+(?:(?:me\s+)?(?:the\s+)?)?numbers$""")
+    private val turbo = rx("""^(?:(?:turn|switch)\s+(on|off)\s+turbo(?:\s+mode)?|turbo(?:\s+mode)?\s+(on|off))$""")
+    private val lookUp = rx("""^(?:look\s+up|search\s+(?:the\s+web|online|wikipedia)\s+for)\s+(.+)$""")
+    private val code = rx("""^(?:create|make|write|new)\s+(?:me\s+)?(?:a\s+|an\s+)?(python|kotlin|java|javascript|html|shell|bash)\s+(?:code\s+)?(?:template|script|file|page|program)(?:\s+(?:called|named)\s+(.+))?$""")
+    private val sketch = rx("""^(?:sketch|draw)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:(?:flow\s?chart|diagram|sketch)\s+)?(?:(?:called|titled)\s+(.+?)\s+)?(?:of|with|for|showing)\s*:?\s+(.+)$""")
+    private val writeFile = rx("""^(?:create|make|write|save)\s+(?:a\s+)?(?:new\s+)?(?:text\s+)?file\s+(?:called|named)\s+(.+?)\s+(?:with|saying|containing)\s+(.+)$""")
+    private val readFile = rx("""^read\s+(?:me\s+)?(?:out\s+)?(?:the\s+|my\s+)?(?:text\s+)?file\s+(?:(?:called|named)\s+)?(.+)$""")
+
+    private fun extras(raw: String): AgentAction? {
+        numberLabels.find(raw)?.let { return AgentAction.ShowNumbers(it.groupValues[1].equals("show", true)) }
+        turbo.find(raw)?.let { m -> return AgentAction.Turbo((m.groupValues[1] + m.groupValues[2]).equals("on", true)) }
+        writeFile.find(raw)?.let { return AgentAction.WriteFile(it.groupValues[1].clean(), it.groupValues[2].trim()) }
+        readFile.find(raw)?.let { return AgentAction.ReadFile(it.groupValues[1].clean()) }
+        code.find(raw)?.let { return AgentAction.CodeTemplate(it.groupValues[1].lowercase(), it.groupValues[2].clean()) }
+        sketch.find(raw)?.let { m ->
+            val steps = m.groupValues[2].split(rx("""\s*(?:,|;|->|\bthen\b)\s*""")).map { it.clean().removePrefix("and ").trim() }.filter { it.isNotEmpty() }
+            if (steps.size >= 2) return AgentAction.Sketch(m.groupValues[1].clean(), steps.take(12))
+        }
+        lookUp.find(raw)?.let { return AgentAction.WebLookup(it.groupValues[1].clean()) }
+        return null
+    }
 
     // ---- Shortcuts, nicknames, notes, history ----
 
@@ -72,12 +96,12 @@ object SkillParser {
     private val repeat = rx("""^(?:(?:do|say|run|try|play)\s+(?:that|it|this)\s+again|repeat(?:\s+(?:that|it|the\s+last\s+(?:one|command|thing|task)))?|once\s+more|one\s+more\s+time|(?:do|run)\s+the\s+last\s+(?:one|command|thing)\s+again)$""")
     private val update = rx("""^(?:(?:check|look)\s+for\s+(?:an?\s+|any\s+)?(?:new\s+|skynomad\s+)*(?:updates?|versions?)|(?:is\s+there|do\s+you\s+have)\s+(?:an?\s+|any\s+)?(?:new\s+)?(?:updates?|version)(?:\s+(?:available|of\s+skynomad))?|update\s+(?:skynomad|yourself))$""")
     private val setup = rx("""^(?:check|test|show|fix)\s+(?:me\s+)?(?:my\s+|the\s+|your\s+|skynomad(?:'s)?\s+)?(?:set\s?up|permissions?)$|^(?:what|which)\s+permissions?\s+(?:are|is|do\s+you)\s+(?:missing|need)$|^what(?:'s|\s+is)\s+missing$""")
-    private val language = rx("""^(?:(?:speak|listen|talk)(?:\s+to\s+me)?\s+in|(?:switch|change|set)(?:\s+(?:the\s+|my\s+|your\s+)?(?:voice\s+)?(?:language|voice))?\s+to)\s+(sinhala|sinhalese|singhala|english)$""")
+    private val language = rx("""^(?:(?:speak|listen|talk)(?:\s+to\s+me)?\s+in|(?:switch|change|set)(?:\s+(?:the\s+|my\s+|your\s+)?(?:voice\s+)?(?:language|voice))?\s+to)\s+(english)$""")
     private val wake = rx("""^(?:turn|switch)\s+(on|off)\s+(?:the\s+)?(?:hey\s+sky\s?nomad|hands[- ]?free|wake\s+word)(?:\s+mode)?$""")
 
     private fun about(raw: String): AgentAction? {
         wake.find(raw)?.let { return AgentAction.WakeWord(it.groupValues[1].equals("on", true)) }
-        language.find(raw)?.let { return AgentAction.VoiceLanguage(if (it.groupValues[1].startsWith("s", true)) "si-LK" else "") }
+        language.find(raw)?.let { return AgentAction.VoiceLanguage("") }
         return when {
             history.matches(raw) -> AgentAction.ReadHistory
             repeat.matches(raw) -> AgentAction.RepeatLast
@@ -231,7 +255,7 @@ object SkillParser {
 
     private const val SCREEN = """(?:(?:this|the|my|that)\s+)?(?:(?:whole|entire|long|open|current)\s+)*(?:screen|page|chat|conversation|article|message|messages|text|email|post|document|it|this|that)?(?:\s+(?:on\s+(?:the|my)\s+screen|for\s+me|please))*"""
     private val summarise = rx("""^(?:summari[sz]e|sum\s+up|give\s+me\s+(?:a|the)\s+summary\s+of|what\s+does)\s*($SCREEN)(?:\s+say)?$""")
-    private const val LANG = """(english|sinhala|sinhalese|tamil|hindi|french|german|spanish|italian|portuguese|russian|chinese|japanese|korean|arabic|urdu|bengali|dutch|malay|thai|turkish)"""
+    private const val LANG = """(english|tamil|hindi|french|german|spanish|italian|portuguese|russian|chinese|japanese|korean|arabic|urdu|bengali|dutch|malay|thai|turkish)"""
     private val translate = rx("""^translate\s+(.*?)\s*(?:\b(?:in)?to\s+$LANG)?$""")
     private val screenRx = rx(SCREEN)
 

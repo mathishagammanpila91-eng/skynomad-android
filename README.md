@@ -15,6 +15,18 @@ A voice assistant that uses your phone for you. Say what you want, and Skynomad 
 
 **Download:** get the APK from the [Releases page](https://github.com/mathishagammanpila91-eng/skynomad-android/releases/latest). Updates from there install over your current version and keep your settings (1.3.0 or later).
 
+## New in 1.5
+
+Skynomad now tries three things in order: its own rules on the phone, then a Gemma model on the phone, then the online AI.
+
+- **Model on this phone**: in Settings, choose a `.litertlm` Gemma file you downloaded (for example from huggingface.co/litert-community). Works on 64-bit ARM phones.
+- **Faster online steps**: the AI writes one short command per line and each runs as it arrives. It gets a short list of the screen first, can ask for the full list or a close-up, and sees a faint grid on screenshots. Taps that aren't near a button are refused.
+- **Numbers**: "Show numbers", then "tap 7". No AI needed.
+- **Again / a little more**: repeats the last scroll, volume or brightness change for 15 seconds.
+- **Turbo**: "Turn on turbo" presses without moving the cursor first.
+- **"Is it done?" / "Is this risky?"**: answered on the phone.
+- **New skills**: "Create a file called shopping with milk and eggs", "Read the file shopping", "Create a Python script called report", "Sketch a flowchart of wake up, eat, then work", "Look up Sigiriya" (sends those words to Wikipedia).
+
 ## New in 1.4
 
 Say it in your own words. Anything that reaches another person (messages, calls, texts, emails, photos) is read back and waits for your "yes", and you can correct it first: "change it to 10 minutes late".
@@ -28,8 +40,7 @@ Say it in your own words. Anything that reaches another person (messages, calls,
 - **Excel and PowerPoint files**: "Create a spreadsheet for my monthly expenses", "Put 500 in B4", "Add a total under this column", "Create a presentation about healthy food", "Add a slide about pricing", "Change this slide's title to Our Plan", "Undo". Skynomad edits the file itself, so save and close it in the other app first. New files are filled in by your AI; without one they start nearly empty.
 - **Files**: "Open the PDF I downloaded yesterday"
 - **Notes, nicknames, shortcuts**: "Take a note: ...", "My boss is Nimal Perera", "When I say work mode, turn on do not disturb and open Slack", "Do that again". See and delete them in the **Saved** tab, with a history of what Skynomad did
-- **Screen**: "Summarise this chat", "Translate this to Sinhala" (AI needed)
-- **Sinhala** commands, if your phone's speech service supports them (Settings > Voice)
+- **Screen**: "Summarise this chat", "Translate this to French" (AI needed)
 - **"Hey Skynomad"** hands-free listening while the floating bar is open. Off by default; uses more battery
 - **Setup check, backup and update alerts**: "Check my setup", Settings > Backup (never includes your API key), and a notification when a new version is out
 

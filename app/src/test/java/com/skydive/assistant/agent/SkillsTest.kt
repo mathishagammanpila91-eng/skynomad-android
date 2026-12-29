@@ -153,10 +153,10 @@ class SkillsTest {
             "when I say bro I mean Kasun Perera" to SaveNickname("bro", "Kasun Perera"),
             "do that again" to RepeatLast, "repeat" to RepeatLast, "what did you do today" to ReadHistory, "show me the history" to ReadHistory,
             "summarise this chat" to Summarise, "summarize the screen" to Summarise, "summarise" to Summarise,
-            "translate this to Sinhala" to Translate("Sinhala"), "translate this" to Translate("English"), "translate the screen into Tamil" to Translate("Tamil"),
+            "translate this to French" to Translate("French"), "translate this" to Translate("English"), "translate the screen into Tamil" to Translate("Tamil"),
             "translate good morning to French" to Translate("French", "good morning"),
             "check for updates" to CheckUpdate, "is there a new version" to CheckUpdate, "check my setup" to CheckSetup, "check permissions" to CheckSetup,
-            "speak in Sinhala" to VoiceLanguage("si-LK"), "switch to English" to VoiceLanguage(""),
+            "switch to English" to VoiceLanguage(""),
             "turn on hey skynomad" to WakeWord(true), "turn off hands free" to WakeWord(false),
         )
         done()
@@ -225,13 +225,10 @@ class SkillsTest {
     }
 
     @Test
-    fun wakeWordAndSinhala() {
+    fun wakeWordAndReplies() {
         assertEquals("open YouTube", CommandParser.afterWakeWord("hey Sky Nomad open YouTube"))
         assertEquals("", CommandParser.afterWakeWord("Hey Skynomad"))
         assertEquals("call Amma", CommandParser.afterWakeWord("ok so hey sky no mad, call Amma"))
         assertNull(CommandParser.afterWakeWord("the sky is blue")); assertNull(CommandParser.afterWakeWord("open YouTube"))
-        assertEquals("turn on the torch", SinhalaCommands.toEnglish("ටෝච් එක දාන්න")); assertEquals("open WhatsApp", SinhalaCommands.toEnglish("වට්ස්ඇප් එක අරින්න"))
-        assertEquals(true, CommandParser.yesNo("ඔව්")); assertEquals(false, CommandParser.yesNo("එපා"))
-        assertTrue(CommandParser.isStop("නවත්වන්න")); assertNull(SinhalaCommands.toEnglish("කසුන්ට මැසේජ් එකක් යවන්න"))
     }
 }
