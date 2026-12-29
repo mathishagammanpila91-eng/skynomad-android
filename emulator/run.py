@@ -227,7 +227,7 @@ def test_stop_from_notification():
     open_app("shop")
     bridge("prompt", "keep an eye on Acme Shop for me")
     state = wait(lambda s: s["notification"] and s["status"] in ("THINKING", "ACTING"), "the progress notification")
-    assert "Demo" not in state["notification"], "task text in the notification: " + state["notification"]
+    assert "Acme" not in state["notification"], "task text in the notification: " + state["notification"]
     print("    progress notification:", state["notification"], "| can be a live chip:", state["promotable"])
     assert not idle(bridge("state")), "the task ended before Stop could be pressed"
     bridge("press_stop")
