@@ -375,7 +375,12 @@ def test_a_second_voice_takes_over():
     fake_ai.copied.clear()
     bridge("speak_online", AI + "/v1/audio/speech")
     bridge("prompt", "what time is it")
-    wait(lambda s: s["spoken"] == "fish", "the usual voice")
+    try:
+        wait(lambda s: s["spoken"] == "fish", "the usual voice")
+    except AssertionError:
+        print("spoken:", bridge("state")["spoken"], "asked:", fake_ai.spoken, "copied:", fake_ai.copied)
+        print(shell("logcat -d -s FishVoice MediaPlayer MediaPlayerNative"))
+        raise
     assert fake_ai.copied == [True], "the first voice heard was not kept"
     time.sleep(3)
     fake_ai.broken.add("fish-audio/s3-pro:free")

@@ -144,7 +144,10 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
                     if (worthKeeping(text)) keep(savedCopy(voice, text), sound.all())
                 }
                 sound.end()
-            }.onFailure { sound.fail() }
+            }.onFailure {
+                android.util.Log.w("FishVoice", "${voice.name} download failed (pinned=$pinned): $it")
+                sound.fail()
+            }
             calls.remove(call)
         }
         return Clip(voice, key, saved, sound, call)
@@ -204,7 +207,8 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
             p.start()
             latch.await(5_000L + text.length * 120L, TimeUnit.MILLISECONDS)
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.w("FishVoice", "could not play: $e")
             false
         } finally {
             player = null
