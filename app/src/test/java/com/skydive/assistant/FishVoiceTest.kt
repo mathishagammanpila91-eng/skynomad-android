@@ -41,3 +41,11 @@ class SmallerUploadTest {
         assertEquals(107, ((h[3].toInt() and 3) shl 11) or ((h[4].toInt() and 255) shl 3) or ((h[5].toInt() and 255) shr 5))
     }
 }
+
+class LostConnectionTest {
+    @Test fun `a connection that never got there is told apart`() {
+        val ear = com.skydive.assistant.voice.FishEar("http://127.0.0.1:1/audio/transcriptions")
+        assertNull(ear.transcribe(FloatArray(1600), "key"))
+        assertTrue(ear.lostConnection)
+    }
+}

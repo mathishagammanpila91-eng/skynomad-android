@@ -320,7 +320,8 @@ class VoiceController(
             stopInternal(resetStatus = false)
             loadNames()
 
-            val online = useFish()
+            // On a weak signal Whisper, on the phone, is quicker than waiting for the upload.
+            val online = useFish() && !(ear.ready() && weakSignal())
             if (!standby && locked && !(lock.ready() && ear.ready())) {
                 voiceUnavailable("\"Only my voice\" is on, but Whisper or your voice print is missing. Type instead, or fix it in Settings.")
                 return@post
@@ -538,6 +539,12 @@ class VoiceController(
         return network.getNetworkCapabilities(network.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     }
 
+    private fun weakSignal(): Boolean {
+        val network = context.getSystemService(ConnectivityManager::class.java)
+        val caps = network.getNetworkCapabilities(network.activeNetwork) ?: return true
+        return isWeak(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED), caps.linkUpstreamBandwidthKbps)
+    }
+
     private fun voiceUnavailable(message: String) {
         conversationActive = false
         stopInternal(resetStatus = false)
@@ -568,7 +575,16 @@ class VoiceController(
             onThinking = { mainHandler.post { showVoiceStatus("Working out the words…") } },
             online = if (!online) null else { samples ->
                 // Asked again: a sign-in screen may have appeared while the user was speaking.
-                if (SkydiveAccessibilityService.handsOff) null else fish.transcribe(samples, settingsRepository.settings.value.apiKey)
+                if (SkydiveAccessibilityService.handsOff) null else {
+                    val key = settingsRepository.settings.value.apiKey
+                    fish.transcribe(samples, key) ?: if (!fish.lostConnection || ear.ready()) null else {
+                        // No Whisper to take over: hold the recording a moment and send it again,
+                        // so the words don't have to be repeated. It stays in memory only.
+                        mainHandler.post { showVoiceStatus("Connection dropped · trying again") }
+                        Thread.sleep(2_000L)
+                        if (SkydiveAccessibilityService.handsOff) null else fish.transcribe(samples, key)
+                    }
+                }
             },
             isUser = if (locked) lock::isOwner else null,
             onRejected = {
@@ -731,3 +747,6 @@ class VoiceController(
         const val AWAKE_MS = 25_000L
     }
 }
+
+/** Android's own estimate of the connection. An upload speed of 0 means it doesn't know. */
+internal fun isWeak(validated: Boolean, upKbps: Int) = !validated || upKbps in 1..255

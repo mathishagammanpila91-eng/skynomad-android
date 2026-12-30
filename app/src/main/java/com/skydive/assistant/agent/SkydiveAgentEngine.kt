@@ -488,6 +488,8 @@ class SkydiveAgentEngine(
         }
     }
 
+    private val recent = RecentAnswers()
+
     private suspend fun runLoop(spoken: String, skipLocal: Boolean = false) {
         var goal = spoken
         outcomes.clear()
@@ -552,6 +554,11 @@ class SkydiveAgentEngine(
             } catch (e: StepFailed) {
                 library.update { it.copy(quick = it.quick - phrase) }
             }
+        }
+        recent.get(phrase)?.let {
+            SkydiveAccessibilityService.instance?.blockedApp()?.let { app -> throw Halt(blockedMessage(app)) }
+            voiceController.speak(it)
+            return finishIdle(it)
         }
         var actionsDone = 0
         var onlyOpened: String? = null
@@ -657,6 +664,7 @@ class SkydiveAgentEngine(
             summary?.let {
                 val opened = onlyOpened
                 if (learnable && actionsDone == 1 && opened != null) library.update { d -> d.copy(quick = d.quick + (phrase to opened)) }
+                recent.put(phrase, it)
                 voiceController.speak(it)
                 return finishIdle(it)
             }

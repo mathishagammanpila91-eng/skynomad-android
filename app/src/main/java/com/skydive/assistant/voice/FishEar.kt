@@ -37,7 +37,12 @@ class FishEar(private val url: String = URL) {
     /** The format of the last upload, for tests. */
     @Volatile var sentAs = ""
 
+    /** The last attempt never reached the service, so the same recording is worth sending again. */
+    @Volatile var lostConnection = false
+        private set
+
     fun transcribe(samples: FloatArray, key: String): String? = runCatching {
+        lostConnection = false
         val speech = trim(samples)
         val small = if (plainOnly) null else runCatching { AacEncoder.encode(speech, RATE) }.getOrNull()
         var reply = post(small ?: wav(speech), if (small != null) "aac" else "wav", key)
@@ -48,6 +53,7 @@ class FishEar(private val url: String = URL) {
         check(reply.first in 200..299)
         VoiceMatch.tidy(JSONObject(reply.second).getString("text"))
     }.getOrElse {
+        lostConnection = it is java.io.IOException
         restingUntil = System.currentTimeMillis() + REST_MS
         null
     }
