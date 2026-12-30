@@ -39,7 +39,7 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
         .callTimeout(30, TimeUnit.SECONDS)
         // The key must not follow a redirect anywhere else.
         .followRedirects(false)
-        .retryOnConnectionFailure(false)
+        // Retries stay on: a connection kept from last time may have been closed, and that must not change the voice.
         .build()
     private val worker = Executors.newSingleThreadExecutor()
     private val downloads = Executors.newFixedThreadPool(2)
