@@ -33,7 +33,10 @@ Optional, each off until you switch it on in Settings:
 - **More buttons ask first**, including Pay, Buy, Confirm, Place order, Book, Subscribe, Post, Remove, Clear all data, Log out and Call.
 - **No false "Done"**: if the phone rejects a tap, Skynomad says so.
 - **API key encrypted** with Android Keystore. An existing key is moved across for you. Unencrypted `http` works only for an AI on your own phone or home network.
-- **Online voice (on by default, can be switched off)**: Fish Audio's free models through your OpenRouter key, for listening and speaking. Your voice and Skynomad's replies leave the phone. It isn't used for the wake word, sign-ins, payments or blocked apps; notification read-outs and long numbers are always spoken by the phone. OpenRouter limits free models to 50 requests a day (1,000 once you've bought $10 of credit), and speaking and listening both count.
+- **Online voice (on by default, can be switched off)**: free models through your OpenRouter key. Fish Audio writes out what you say and reads replies; if it can't read a reply, HeyGen's free voice does, and after that the phone's own voice. Settings, Voice lets you pick Online, On phone (Whisper) or Android. Online, your voice and Skynomad's replies leave the phone. It isn't used for the wake word, sign-ins, payments or blocked apps; notification read-outs and long numbers are always spoken by the phone. OpenRouter limits free models to 50 requests a day (1,000 once you've bought $10 of credit), and speaking and listening both count. On a weak signal, Whisper does the listening if you've downloaded it.
+- **Usage tab**: AI requests, tokens, cost (when OpenRouter reports it) and online voice requests, by day and month.
+- **Saving requests and data**: screen text goes to the AI first and a screenshot only when needed; answers to look-ups such as the weather are reused for five minutes.
+- **Housekeeping**: once a week, command history older than 30 days and leftover temporary files are deleted. Daily usage totals are kept.
 - **Progress chip** with a Stop button while a task runs (a live chip on phones that support it, otherwise an ordinary notification).
 
 These are rules in the app's code, not instructions to the AI. They have limits: a bank's *website* in a browser isn't recognised as a bank app, icon-only buttons have no words to check, and pictures you already saved are ordinary pictures.
@@ -72,7 +75,7 @@ Say it in your own words. Anything that reaches another person (messages, calls,
 - **Files**: "Open the PDF I downloaded yesterday"
 - **Notes, nicknames, shortcuts**: "Take a note: ...", "My boss is Nimal Perera", "When I say work mode, turn on do not disturb and open Slack", "Do that again". See and delete them in the **Saved** tab, with a history of what Skynomad did
 - **Screen**: "Summarise this chat", "Translate this to French" (AI needed)
-- **"Hey Skynomad"** hands-free listening while the floating bar is open. Off by default; uses more battery
+- **"Hey Skynomad"** hands-free listening while the floating bar is open. Off by default; pauses at 15% battery or less unless charging; uses more battery
 - **Setup check, backup and update alerts**: "Check my setup", Settings > Backup (never includes your API key), and a notification when a new version is out
 
 Each optional permission is asked for only when a command needs it. Skynomad never presses Android's own permission or install boxes.

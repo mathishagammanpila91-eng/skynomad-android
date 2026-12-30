@@ -44,12 +44,20 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
     @Volatile private var turn = 0
     @Volatile private var player: MediaPlayer? = null
     @Volatile private var finished: CountDownLatch? = null
-    @Volatile private var restingUntil = 0L
+    private val restingUntil = java.util.concurrent.ConcurrentHashMap<Voice, Long>()
+
+    private fun rested(voice: Voice) = System.currentTimeMillis() >= (restingUntil[voice] ?: 0L)
 
     val busy get() = queued.get() > 0
 
+    /** The free online voices, in the order they are tried. */
+    enum class Voice(val model: String, val speaker: String? = null) {
+        FISH("fish-audio/s3-pro:free"),
+        HEYGEN("heygen/heygen-voice-1-turbo:free", "nadine")
+    }
+
     /** A sentence on its way: from the saved copy, or downloading already. */
-    private class Clip(val saved: File, val sound: Arriving?, val call: Call?)
+    private class Clip(val voice: Voice, val key: String, val saved: File, val sound: Arriving?, val call: Call?)
 
     private val calls = java.util.Collections.synchronizedList(mutableListOf<Call>())
     private val media by lazy { MediaPlayer() }
@@ -75,13 +83,23 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
         runCatching { player?.stop() }
     }
 
-    private fun fetch(text: String, key: String, mine: Int): Clip? {
-        val saved = File(context.cacheDir, "voice/${hash(text)}.mp3")
-        if (saved.isFile) return Clip(saved, null, null)
-        if (System.currentTimeMillis() < restingUntil) return null
-        val body = JSONObject().put("model", MODEL).put("input", text).put("response_format", "mp3")
-            .put("provider", JSONObject().put("options", JSONObject().put("fish-audio", JSONObject().put("mp3_bitrate", 64))))
-            .toString()
+    /** A saved copy, or a fresh download from the first voice that hasn't just failed. */
+    private fun fetch(text: String, key: String, mine: Int, after: Voice? = null): Clip? {
+        val voices = Voice.entries.filter { after == null || it.ordinal > after.ordinal }
+        for (voice in voices) {
+            val saved = File(context.cacheDir, "voice/${hash(voice.model + text)}.mp3")
+            if (saved.isFile) return Clip(voice, key, saved, null, null)
+            if (rested(voice)) return download(voice, saved, text, key, mine)
+        }
+        return null
+    }
+
+    private fun download(voice: Voice, saved: File, text: String, key: String, mine: Int): Clip {
+        val json = JSONObject().put("model", voice.model).put("input", text).put("response_format", "mp3")
+        voice.speaker?.let { json.put("voice", it) }
+        // Speech doesn't need more than this.
+        if (voice == Voice.FISH) json.put("provider", JSONObject().put("options", JSONObject().put("fish-audio", JSONObject().put("mp3_bitrate", 64))))
+        val body = json.toString()
         val call = http.newCall(
             Request.Builder().url(url)
                 .header("Authorization", "Bearer ${key.trim()}")
@@ -108,23 +126,27 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
             }.onFailure { sound.fail() }
             calls.remove(call)
         }
-        return Clip(saved, sound, call)
+        return Clip(voice, key, saved, sound, call)
     }
 
-    private fun speakOne(text: String, clip: Clip?, mine: Int) {
-        if (clip != null) {
+    private fun speakOne(text: String, first: Clip?, mine: Int) {
+        var clip = first
+        while (clip != null && mine == turn) {
             val sound = clip.sound
-            val spoken = if (sound == null) play({ it.setDataSource(clip.saved.path) }, text, mine)
-                // Nothing arrived at all: the phone's voice says it instead.
+            val saved = clip.saved
+            val spoken = if (sound == null) play({ it.setDataSource(saved.path) }, text, mine)
                 else sound.waitForStart(START_MS) && play({ it.setDataSource(sound) }, text, mine)
             if (spoken) {
-                last = if (sound == null) "saved" else "fish"
+                last = if (sound == null) "saved" else clip.voice.name.lowercase()
                 return
             }
             clip.call?.cancel()
-            // Offline or out of free requests: leave it alone for a while.
-            if (sound != null && mine == turn) restingUntil = System.currentTimeMillis() + REST_MS
+            if (mine != turn) return
+            // Offline or out of free requests: leave it alone for a while, and try the next voice.
+            if (sound != null) restingUntil[clip.voice] = System.currentTimeMillis() + REST_MS else saved.delete()
+            clip = fetch(text, clip.key, mine, after = clip.voice)
         }
+        // Nothing arrived at all: the phone's voice says it instead.
         if (mine != turn) return
         last = "phone"
         phone(text) { mine == turn }
@@ -195,7 +217,6 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
 
     companion object {
         const val URL = "https://openrouter.ai/api/v1/audio/speech"
-        const val MODEL = "fish-audio/s3-pro:free"
         private const val REST_MS = 120_000L
         /** No sound by now: the phone's voice says it instead. */
         private const val START_MS = 4_000L

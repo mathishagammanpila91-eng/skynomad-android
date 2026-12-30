@@ -369,6 +369,19 @@ def test_online_voice_speaks_saves_and_listens():
         bridge("quiet")
 
 
+def test_a_second_voice_takes_over():
+    reset()
+    fake_ai.spoken.clear()
+    fake_ai.broken.add("fish-audio/s3-pro:free")
+    bridge("speak_online", AI + "/v1/audio/speech")
+    try:
+        bridge("prompt", "what time is it")
+        wait(lambda s: s["spoken"] == "heygen", "the reply in the backup voice")
+    finally:
+        fake_ai.broken.clear()
+        bridge("quiet")
+
+
 def test_a_repeated_command_skips_the_ai():
     command = "time for Acme Shop"
     reset([(f"Goal: {command}", "open Acme Shop\ndone Opened it.")])
@@ -399,7 +412,7 @@ def main():
              test_risky_buttons_ask_first, test_checkout_pay_is_the_users, test_stop_from_notification,
              test_sending_needs_a_fingerprint, test_teach_once_repeats_the_presses, test_voice_model_loads_on_the_phone,
              test_misheard_name_is_asked_once_and_remembered, test_everyday_questions_do_not_need_the_ai,
-             test_online_voice_speaks_saves_and_listens, test_a_repeated_command_skips_the_ai,
+             test_online_voice_speaks_saves_and_listens, test_a_second_voice_takes_over, test_a_repeated_command_skips_the_ai,
              test_planned_steps_stop_when_the_screen_changes]
     failed = []
     for index, test in enumerate(tests):

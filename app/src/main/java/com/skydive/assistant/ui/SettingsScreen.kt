@@ -170,7 +170,7 @@ fun SettingsScreen(
 
         item {
             SettingsCard("Voice", "Language and hands-free listening.") {
-                ToggleRow("Hands-free: \"Hey Skynomad\"", settings.wakeWord) { v -> onUpdate { it.copy(wakeWord = v) } }
+                ToggleRow("Hands-free: \"Hey Skynomad\" (pauses at 15% battery)", settings.wakeWord) { v -> onUpdate { it.copy(wakeWord = v) } }
                 Text(
                     "Keeps the microphone on while the floating bar is open, which uses more battery. What is heard before \"Hey Skynomad\" is not kept. " +
                         "On phones that can't recognise speech themselves, it is handled by the phone's speech service.",
@@ -211,7 +211,7 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsCard("Voice", "Online is Fish Audio's free model, through your OpenRouter key. On phone is Whisper.") {
+            SettingsCard("Voice", "Online is free, through your OpenRouter key. On phone is Whisper.") {
                 Text("Listen with", color = SkydiveText, fontSize = 13.sp)
                 Choices(
                     listOf("Online", "On phone", "Android"),
@@ -220,7 +220,7 @@ fun SettingsScreen(
                 Text("Speak with", color = SkydiveText, fontSize = 13.sp)
                 Choices(listOf("Online", "Android"), if (settings.fishSpeak) 0 else 1) { pick -> onUpdate { it.copy(fishSpeak = pick == 0) } }
                 Text(
-                    "Speaking sends Skynomad's replies to Fish Audio. Notification read-outs and anything with long numbers use the phone's voice.",
+                    "Speaking online sends Skynomad's replies to Fish Audio, or to HeyGen if Fish fails. Notification read-outs and anything with long numbers use the phone's voice.",
                     color = SkydiveMuted,
                     fontSize = 12.sp
                 )

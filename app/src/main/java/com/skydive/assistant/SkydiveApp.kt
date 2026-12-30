@@ -1,5 +1,12 @@
 package com.skydive.assistant
 
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import android.os.BatteryManager
+import android.content.IntentFilter
+import android.content.Intent
+import android.content.Context
+import android.content.BroadcastReceiver
 import android.app.Application
 import com.skydive.assistant.agent.SkydiveAgentEngine
 import com.skydive.assistant.data.Library
@@ -40,6 +47,20 @@ class SkydiveApp : Application() {
     /** Opens the connection to the AI ahead of the first command. */
     fun warmUp() = agentEngine.visionClient.warm(settingsRepository.settings.value)
 
+    private fun lowBattery(): StateFlow<Boolean> {
+        val low = MutableStateFlow(false)
+        fun read(intent: Intent) {
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, 100) * 100 / intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+            low.value = isLowBattery(level, intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = read(intent)
+        }
+        // Sent by the system only; the current state comes back at once.
+        registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let(::read)
+        return low
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -65,7 +86,10 @@ class SkydiveApp : Application() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         // Hands-free waits for "Hey Skynomad" whenever the floating bar is open and nobody is talking to it.
         scope.launch {
-            combine(settingsRepository.settings, sessionManager.state) { s, st -> s.wakeWord && st.isOverlayActive && !st.isConversationActive }
+            combine(settingsRepository.settings, sessionManager.state, lowBattery()) { s, st, low ->
+                // The wake word keeps the mic open, so it pauses while the battery is low.
+                s.wakeWord && !low && st.isOverlayActive && !st.isConversationActive
+            }
                 .distinctUntilChanged()
                 .collect { on ->
                     if (on) voiceController.startStandby { agentEngine.submitPrompt(it, fromVoice = true) } else voiceController.stopStandby()
@@ -73,6 +97,7 @@ class SkydiveApp : Application() {
         }
         TaskNotifier(this).follow(scope, sessionManager.state)
         scope.launch(Dispatchers.IO) { UpdateChecker.daily(this@SkydiveApp) }
+        scope.launch(Dispatchers.IO) { Housekeeping.weekly(this@SkydiveApp, library) }
         overlayController.bindCallbacks(
             onSubmitPrompt = { prompt -> agentEngine.submitPrompt(prompt) },
             onToggleMic = { voiceController.toggleListening { finalText -> agentEngine.submitPrompt(finalText, fromVoice = true) } },
@@ -110,3 +135,5 @@ class SkydiveApp : Application() {
             private set
     }
 }
+
+internal fun isLowBattery(level: Int, pluggedIn: Boolean) = !pluggedIn && level <= 15

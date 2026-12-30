@@ -8,6 +8,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 requests = []  # every request body, as text
 rules = []     # (substring that must be on the screen, reply)
 spoken = []    # sentences asked for in the online voice
+# Voice models that should fail.
+broken = set()
 heard = []     # formats of the recordings sent to be written out
 
 
@@ -38,7 +40,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"])).decode()
         if self.path.endswith("/audio/speech"):
-            spoken.append(json.loads(raw)["input"])
+            asked = json.loads(raw)
+            if asked["model"] in broken:
+                self.send_response(429)
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
+            spoken.append(asked["input"])
             return self.send(TONE, "audio/mpeg")
         if self.path.endswith("/audio/transcriptions"):
             heard.append(json.loads(raw)["input_audio"]["format"])

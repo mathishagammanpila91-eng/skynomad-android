@@ -84,6 +84,9 @@ object Usage {
     }
 
     @Synchronized
+    fun dropCommandsBefore(time: Long) = save(flow.value.copy(entries = flow.value.entries.filter { it.at >= time }))
+
+    @Synchronized
     fun clear() = save(State())
 
     private fun add(amount: Totals, toCommand: Boolean) {
