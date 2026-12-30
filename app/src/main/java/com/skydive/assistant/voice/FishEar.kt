@@ -1,5 +1,6 @@
 package com.skydive.assistant.voice
 
+import com.skydive.assistant.Usage
 import com.skydive.assistant.Net
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -53,6 +54,7 @@ class FishEar(private val url: String = URL) {
 
     private fun post(sound: ByteArray, format: String, key: String): Pair<Int, String> {
         sentAs = format
+        Usage.listened()
         val audio = JSONObject().put("data", Base64.getEncoder().encodeToString(sound)).put("format", format)
         val body = JSONObject().put("model", MODEL).put("input_audio", audio).toString()
         val request = Request.Builder().url(url)

@@ -1,5 +1,6 @@
 package com.skydive.assistant.voice
 
+import com.skydive.assistant.Usage
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaDataSource
@@ -78,7 +79,9 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
         val saved = File(context.cacheDir, "voice/${hash(text)}.mp3")
         if (saved.isFile) return Clip(saved, null, null)
         if (System.currentTimeMillis() < restingUntil) return null
-        val body = JSONObject().put("model", MODEL).put("input", text).put("response_format", "mp3").toString()
+        val body = JSONObject().put("model", MODEL).put("input", text).put("response_format", "mp3")
+            .put("provider", JSONObject().put("options", JSONObject().put("fish-audio", JSONObject().put("mp3_bitrate", 64))))
+            .toString()
         val call = http.newCall(
             Request.Builder().url(url)
                 .header("Authorization", "Bearer ${key.trim()}")
@@ -86,6 +89,7 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
                 .build()
         )
         calls.add(call)
+        Usage.spoke()
         val sound = Arriving()
         downloads.execute {
             runCatching {

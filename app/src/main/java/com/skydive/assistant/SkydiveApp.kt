@@ -44,6 +44,7 @@ class SkydiveApp : Application() {
         super.onCreate()
         instance = this
         Names.load(this)
+        Usage.load(this)
         settingsRepository = SettingsRepository(this)
         sessionManager = SessionManager()
         library = Library(this)

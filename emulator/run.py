@@ -382,6 +382,13 @@ def test_a_repeated_command_skips_the_ai():
     assert not fake_ai.requests, "the AI was asked again"
 
 
+def test_planned_steps_stop_when_the_screen_changes():
+    reset([("Goal: time for Acme Shop", "open Acme Shop\ntap 1\ndone Finished.")])
+    bridge("rule", PKG["shop"] + " ALLOW")
+    bridge("prompt", "time for Acme Shop please today")
+    wait(lambda s: len(fake_ai.requests) >= 2, "a second look before the numbered tap")
+
+
 def main():
     fake_ai.start()
     for apk in sys.argv[3:]:
@@ -392,7 +399,8 @@ def main():
              test_risky_buttons_ask_first, test_checkout_pay_is_the_users, test_stop_from_notification,
              test_sending_needs_a_fingerprint, test_teach_once_repeats_the_presses, test_voice_model_loads_on_the_phone,
              test_misheard_name_is_asked_once_and_remembered, test_everyday_questions_do_not_need_the_ai,
-             test_online_voice_speaks_saves_and_listens, test_a_repeated_command_skips_the_ai]
+             test_online_voice_speaks_saves_and_listens, test_a_repeated_command_skips_the_ai,
+             test_planned_steps_stop_when_the_screen_changes]
     failed = []
     for index, test in enumerate(tests):
         try:

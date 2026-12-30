@@ -12,6 +12,7 @@ object LineCommands {
         data class Done(val summary: String) : Line()
         /** Asks for the full element list. */
         data object More : Line()
+        data object Look : Line()
         data class Zoom(val x: Float, val y: Float) : Line()
         /** "This is too hard for me": hand over to the next brain. */
         data object Pass : Line()
@@ -115,6 +116,7 @@ object LineCommands {
             "confirm" -> Line.Confirm(rest.ifBlank { "This step can't be undone." })
             "done" -> Line.Done(rest.ifBlank { "Done." })
             "more" -> Line.More
+            "look" -> Line.Look
             "pass" -> Line.Pass
             "zoom" -> element()?.let { Line.Zoom(it.first, it.second) }
                 ?: if (nums.size >= 2) Line.Zoom(x(nums[0]), y(nums[1])) else null

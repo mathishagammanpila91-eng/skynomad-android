@@ -1,5 +1,6 @@
 package com.skydive.assistant.ui
 
+import androidx.compose.material.icons.rounded.BarChart
 import kotlinx.coroutines.launch
 import androidx.lifecycle.lifecycleScope
 import android.Manifest
@@ -238,7 +239,8 @@ class MainActivity : ComponentActivity() {
                                 Triple("Home", Icons.Rounded.Home, 0),
                                 Triple("Playground", Icons.Rounded.TouchApp, 1),
                                 Triple("Saved", Icons.Rounded.Bookmarks, 3),
-                                Triple("Settings", Icons.Rounded.Settings, 2)
+                                Triple("Settings", Icons.Rounded.Settings, 2),
+                                Triple("Usage", Icons.Rounded.BarChart, 4)
                             )
                             items.forEach { (label, icon, idx) ->
                                 NavigationBarItem(
@@ -363,6 +365,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
 
+                            4 -> UsageScreen()
                             3 -> SavedScreen(
                                 library = library,
                                 onUpdate = { transform -> app.library.update(transform) },

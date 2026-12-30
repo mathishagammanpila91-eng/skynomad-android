@@ -183,7 +183,6 @@ fun SettingsScreen(
         item {
             SettingsCard("Better voice (Whisper)", "Writes out what you say on the phone itself. About 375 MB, downloaded once over Wi-Fi.") {
                 Text(whisperStatus, color = SkydiveText, fontSize = 13.sp)
-                ToggleRow("Listen with Whisper", settings.whisper) { v -> onUpdate { it.copy(whisper = v) } }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = onDownloadWhisper) { Text("Download", color = SkydiveCyan) }
                     TextButton(onClick = onRemoveWhisper) { Text("Remove", color = SkydiveMuted) }
@@ -212,9 +211,14 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsCard("Online voice (Fish Audio, free)", "Uses your OpenRouter key for both.") {
-                ToggleRow("Listen with Fish Audio", settings.fishVoice) { v -> onUpdate { it.copy(fishVoice = v) } }
-                ToggleRow("Speak with Fish Audio", settings.fishSpeak) { v -> onUpdate { it.copy(fishSpeak = v) } }
+            SettingsCard("Voice", "Online is Fish Audio's free model, through your OpenRouter key. On phone is Whisper.") {
+                Text("Listen with", color = SkydiveText, fontSize = 13.sp)
+                Choices(
+                    listOf("Online", "On phone", "Android"),
+                    if (settings.fishVoice) 0 else if (settings.whisper) 1 else 2
+                ) { pick -> onUpdate { it.copy(fishVoice = pick == 0, whisper = pick == 1) } }
+                Text("Speak with", color = SkydiveText, fontSize = 13.sp)
+                Choices(listOf("Online", "Android"), if (settings.fishSpeak) 0 else 1) { pick -> onUpdate { it.copy(fishSpeak = pick == 0) } }
                 Text(
                     "Speaking sends Skynomad's replies to Fish Audio. Notification read-outs and anything with long numbers use the phone's voice.",
                     color = SkydiveMuted,
@@ -222,7 +226,7 @@ fun SettingsScreen(
                 )
                 Text(
                     if (!settings.onOpenRouter) "Needs OpenRouter as your AI provider, with its key."
-                    else "Your voice leaves the phone. Listening order: Fish Audio, then Whisper (if downloaded), then the phone's own. " +
+                    else "Online sends your voice away, and falls back to Whisper (if downloaded), then Android. " +
                         "Not used for \"Hey Skynomad\", sign-ins, payments or blocked apps.",
                     color = SkydiveMuted,
                     fontSize = 12.sp
@@ -437,6 +441,13 @@ internal fun SettingsCard(title: String, subtitle: String, content: @Composable 
             Spacer(Modifier.height(12.dp))
             content()
         }
+    }
+}
+
+@Composable
+private fun Choices(labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        labels.forEachIndexed { i, label -> FilterChip(selected = i == selected, onClick = { onPick(i) }, label = { Text(label) }) }
     }
 }
 

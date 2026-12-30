@@ -100,7 +100,7 @@ class ScreenCaptureManager(
     }
 
     /** [zoom] = a point to show close up instead of the whole screen. */
-    suspend fun captureJpegBase64(maxWidth: Int = 720, quality: Int = 62, zoom: Pair<Float, Float>? = null): String? {
+    suspend fun captureJpegBase64(maxWidth: Int = 540, quality: Int = 55, zoom: Pair<Float, Float>? = null): String? {
         // Prefer Android 11+ Accessibility takeScreenshot when connected (no separate projection needed)
         val a11y = SkydiveAccessibilityService.instance
         if (a11y != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

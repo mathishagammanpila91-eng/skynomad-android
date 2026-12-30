@@ -1,5 +1,6 @@
 package com.skydive.assistant.agent
 
+import com.skydive.assistant.Usage
 import java.util.Locale
 import java.time.format.DateTimeFormatter
 import java.time.ZoneId
@@ -538,6 +539,7 @@ class SkydiveAgentEngine(
         var struggling = false
         var fullList = false
         var zoom: Pair<Float, Float>? = null
+        var look = false
         // Asked this before, and the answer was to open one app: no need to ask the AI again.
         val phrase = goal.lowercase().trim(' ', '.', '!', '?')
         val learnable = phrase.split(' ').size <= 8 && !Regex("\\b(it|that|this|them|there|again)\\b").containsMatchIn(phrase)
@@ -565,7 +567,11 @@ class SkydiveAgentEngine(
             sessionManager.updateState {
                 it.copy(status = AgentStatus.THINKING, statusDetail = "Step $step · ${model.modelName}")
             }
-            val image = if (visible && settings.useVisionWhenAvailable) screenCaptureManager.captureJpegBase64(zoom = zoom) else null
+            // The screen's text is far cheaper than a picture, which goes only when the text isn't enough.
+            val needsPicture = look || zoom != null || struggling || idleTurns > 0 || VISUAL_GOAL.containsMatchIn(goal) ||
+                nodes.count { (it.clickable || it.editable) && it.label.isNotBlank() } < 6
+            look = false
+            val image = if (visible && needsPicture && settings.useVisionWhenAvailable) screenCaptureManager.captureJpegBase64(zoom = zoom) else null
             // Looked at once more: the app in front may have changed while the picture was taken.
             a11y?.blockedApp()?.let { throw Halt(blockedMessage(it)) }
             zoom = null
@@ -576,6 +582,7 @@ class SkydiveAgentEngine(
             var summary: String? = null
             var confirm: String? = null
             var more = false
+            var moved = false
             var lines = 0
             var attempt = 0
             val started = System.currentTimeMillis()
@@ -590,6 +597,13 @@ class SkydiveAgentEngine(
                                 if (lines++ == 0) sessionManager.recordLatency((System.currentTimeMillis() - started).coerceAtLeast(1L))
                                 when (line) {
                                     is LineCommands.Line.Act -> {
+                                        // Planned ahead by number or position, but the screen has moved on: look again first.
+                                        val pinned = line.action is AgentAction.Tap || line.action is AgentAction.LongPress
+                                        if (pinned && done.isNotEmpty() && screenSignature(a11y?.snapshotScreenNodes().orEmpty()) != before) {
+                                            more = true
+                                            moved = true
+                                            return@collect
+                                        }
                                         if (!perform(line.action, nodes, confirm)) throw Declined()
                                         confirm = null
                                         done.add(line.action)
@@ -605,6 +619,7 @@ class SkydiveAgentEngine(
                                     is LineCommands.Line.Zoom -> zoom = line.x to line.y
                                     is LineCommands.Line.Reject -> throw StepFailed(line.why)
                                     LineCommands.Line.More -> more = true
+                                    LineCommands.Line.Look -> look = true
                                     LineCommands.Line.Pass -> Unit
                                 }
                             }
@@ -645,11 +660,11 @@ class SkydiveAgentEngine(
                 voiceController.speak(it)
                 return finishIdle(it)
             }
-            if (more && !fullList) {
+            if (more && !moved && !fullList) {
                 fullList = true
                 continue
             }
-            if (zoom != null) continue
+            if (zoom != null || (look && done.isEmpty())) continue
             if (done.isEmpty()) {
                 struggling = true
                 if (++idleTurns >= 2) return finishIdle("I couldn't work out the next step.")
@@ -1444,6 +1459,7 @@ class SkydiveAgentEngine(
         val keepReply = summary.isNotBlank() && summary != "Ready"
         unrecorded?.let {
             unrecorded = null
+            Usage.finish(it)
             if (settingsRepository.settings.value.keepLocalTranscript) library.addHistory(it, if (keepReply) summary.take(300) else "Stopped.", ((System.currentTimeMillis() - unrecordedSince) / 1000).toInt())
         }
         sessionManager.updateState {
@@ -1464,6 +1480,7 @@ class SkydiveAgentEngine(
             "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"
         )
         const val MAX_STEPS = 40
+        val VISUAL_GOAL = Regex("(?i)\\b(look|see|show|picture|photo|image|video|colou?r|icon|draw|game|map|screen)\\b")
         const val MAX_TASK_MS = 6 * 60_000L
         const val YOUTUBE = "com.google.android.youtube"
         // YouTube describes a result as "Title - 4 minutes, 2 seconds - Go to channel - … - play video"
