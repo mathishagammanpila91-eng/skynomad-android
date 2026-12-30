@@ -372,6 +372,12 @@ def test_online_voice_speaks_saves_and_listens():
 def test_a_second_voice_takes_over():
     reset()
     fake_ai.spoken.clear()
+    fake_ai.copied.clear()
+    bridge("speak_online", AI + "/v1/audio/speech")
+    bridge("prompt", "what time is it")
+    wait(lambda s: s["spoken"] == "fish", "the usual voice")
+    assert fake_ai.copied == [True], "the first voice heard was not kept"
+    time.sleep(3)
     fake_ai.broken.add("fish-audio/s3-pro:free")
     bridge("speak_online", AI + "/v1/audio/speech")
     try:

@@ -1,5 +1,6 @@
 package com.skydive.assistant.ui
 
+import com.skydive.assistant.SkydiveApp
 import com.skydive.assistant.agent.Strength
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -219,6 +220,7 @@ fun SettingsScreen(
                 ) { pick -> onUpdate { it.copy(fishVoice = pick == 0, whisper = pick == 1) } }
                 Text("Speak with", color = SkydiveText, fontSize = 13.sp)
                 Choices(listOf("Online", "Android"), if (settings.fishSpeak) 0 else 1) { pick -> onUpdate { it.copy(fishSpeak = pick == 0) } }
+                TextButton(onClick = { SkydiveApp.instance.voiceController.newVoice() }) { Text("Pick a new online voice", color = SkydiveCyan) }
                 Text(
                     "Speaking online sends Skynomad's replies to Fish Audio, or to HeyGen if Fish fails. Notification read-outs and anything with long numbers use the phone's voice.",
                     color = SkydiveMuted,

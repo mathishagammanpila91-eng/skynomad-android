@@ -10,6 +10,7 @@ rules = []     # (substring that must be on the screen, reply)
 spoken = []    # sentences asked for in the online voice
 # Voice models that should fail.
 broken = set()
+copied = []  # whether each sentence came with a voice to copy
 heard = []     # formats of the recordings sent to be written out
 
 
@@ -46,6 +47,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 return self.end_headers()
             spoken.append(asked["input"])
+            copied.append("input_references" in asked)
+            # The real HeyGen only sends bare samples.
+            if asked["model"].startswith("heygen/"):
+                if asked["response_format"] != "pcm":
+                    self.send_response(400)
+                    self.send_header("Content-Length", "0")
+                    return self.end_headers()
+                return self.send(bytes(44100), "audio/pcm")
             return self.send(TONE, "audio/mpeg")
         if self.path.endswith("/audio/transcriptions"):
             heard.append(json.loads(raw)["input_audio"]["format"])

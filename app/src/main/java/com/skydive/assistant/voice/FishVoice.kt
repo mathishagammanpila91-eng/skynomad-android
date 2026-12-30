@@ -1,5 +1,9 @@
 package com.skydive.assistant.voice
 
+import java.util.Base64
+import java.nio.ByteOrder
+import java.nio.ByteBuffer
+import org.json.JSONArray
 import com.skydive.assistant.Usage
 import android.content.Context
 import android.media.AudioAttributes
@@ -51,9 +55,9 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
     val busy get() = queued.get() > 0
 
     /** The free online voices, in the order they are tried. */
-    enum class Voice(val model: String, val speaker: String? = null) {
+    enum class Voice(val model: String, val speaker: String? = null, val format: String = "mp3") {
         FISH("fish-audio/s3-pro:free"),
-        HEYGEN("heygen/heygen-voice-1-turbo:free", "nadine")
+        HEYGEN("heygen/heygen-voice-1-turbo:free", "nadine", "pcm")
     }
 
     /** A sentence on its way: from the saved copy, or downloading already. */
@@ -87,7 +91,7 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
     private fun fetch(text: String, key: String, mine: Int, after: Voice? = null): Clip? {
         val voices = Voice.entries.filter { after == null || it.ordinal > after.ordinal }
         for (voice in voices) {
-            val saved = File(context.cacheDir, "voice/${hash(voice.model + text)}.mp3")
+            val saved = savedCopy(voice, text)
             if (saved.isFile) return Clip(voice, key, saved, null, null)
             if (rested(voice)) return download(voice, saved, text, key, mine)
         }
@@ -95,7 +99,13 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
     }
 
     private fun download(voice: Voice, saved: File, text: String, key: String, mine: Int): Clip {
-        val json = JSONObject().put("model", voice.model).put("input", text).put("response_format", "mp3")
+        val json = JSONObject().put("model", voice.model).put("input", text).put("response_format", voice.format)
+        val pinned = voice == Voice.FISH && reference.isFile && referenceText.isFile
+        // Fish picks a new voice for every request unless it is given one to copy: the first one heard.
+        if (pinned) json.put("input_references", JSONArray()
+            .put(JSONObject().put("type", "input_audio").put("input_audio", JSONObject()
+                .put("data", "data:audio/mpeg;base64," + Base64.getEncoder().encodeToString(reference.readBytes()))))
+            .put(JSONObject().put("type", "text").put("text", referenceText.readText())))
         voice.speaker?.let { json.put("voice", it) }
         // Speech doesn't need more than this.
         if (voice == Voice.FISH) json.put("provider", JSONObject().put("options", JSONObject().put("fish-audio", JSONObject().put("mp3_bitrate", 64))))
@@ -112,21 +122,47 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
         downloads.execute {
             runCatching {
                 call.execute().use { response ->
+                    // It won't copy the voice after all: forget it rather than fail every time.
+                    if (pinned && response.code == 400) { refusesReference = true; forgetVoice() }
                     check(response.isSuccessful && response.body!!.contentType()?.type == "audio")
                     val source = response.body!!.byteStream()
                     val chunk = ByteArray(8192)
+                    val raw = if (voice.format == "pcm") ByteArrayOutputStream() else null
                     while (mine == turn) {
                         val n = source.read(chunk)
                         if (n < 0) break
-                        sound.add(chunk, n)
+                        if (raw != null) raw.write(chunk, 0, n) else sound.add(chunk, n)
                     }
+                    // Bare samples can't be played until they are labelled, so these wait for the whole clip.
+                    if (raw != null && mine == turn) wav(raw.toByteArray()).let { sound.add(it, it.size) }
                 }
-                if (mine == turn && worthKeeping(text)) keep(saved, sound.all())
+                if (mine == turn) {
+                    if (voice == Voice.FISH && !pinned && !refusesReference && text.length >= 15 && maySend(text)) {
+                        reference.writeBytes(sound.all())
+                        referenceText.writeText(text)
+                    }
+                    if (worthKeeping(text)) keep(savedCopy(voice, text), sound.all())
+                }
                 sound.end()
             }.onFailure { sound.fail() }
             calls.remove(call)
         }
         return Clip(voice, key, saved, sound, call)
+    }
+
+    private val reference get() = File(context.filesDir, "voice_to_copy.mp3")
+    private val referenceText get() = File(context.filesDir, "voice_to_copy.txt")
+    @Volatile private var refusesReference = false
+
+    private fun savedCopy(voice: Voice, text: String): File {
+        val who = if (voice == Voice.FISH && reference.isFile) reference.length().toString() else voice.speaker.orEmpty()
+        return File(context.cacheDir, "voice/${hash(voice.model + who + text)}.mp3")
+    }
+
+    /** The next Fish reply brings a new voice, which is then kept. */
+    fun forgetVoice() {
+        reference.delete()
+        referenceText.delete()
     }
 
     private fun speakOne(text: String, first: Clip?, mine: Int) {
@@ -135,7 +171,7 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
             val sound = clip.sound
             val saved = clip.saved
             val spoken = if (sound == null) play({ it.setDataSource(saved.path) }, text, mine)
-                else sound.waitForStart(START_MS) && play({ it.setDataSource(sound) }, text, mine)
+                else sound.waitForStart(if (clip.voice.format == "pcm") START_MS * 2 else START_MS) && play({ it.setDataSource(sound) }, text, mine)
             if (spoken) {
                 last = if (sound == null) "saved" else clip.voice.name.lowercase()
                 return
@@ -223,6 +259,13 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
         private const val KEPT = 40
 
         private val longNumber = Regex("\\d[\\d -]{2,}\\d")
+
+        /** HeyGen sends 44.1 kHz, one channel, 16 bits, with nothing to say so. */
+        fun wav(samples: ByteArray, rate: Int = 44_100): ByteArray =
+            ByteBuffer.allocate(44 + samples.size).order(ByteOrder.LITTLE_ENDIAN)
+                .put("RIFF".toByteArray()).putInt(36 + samples.size).put("WAVEfmt ".toByteArray())
+                .putInt(16).putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
+                .put("data".toByteArray()).putInt(samples.size).put(samples).array()
 
         /** Codes, card and phone numbers are never sent away to be read out. */
         fun maySend(text: String) = text.length <= 1500 && !longNumber.containsMatchIn(text)

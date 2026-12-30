@@ -22,8 +22,8 @@ android {
         applicationId = "com.skydive.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.7.0"
+        versionCode = 10
+        versionName = "1.7.1"
 
         // The on-phone model runtime is large: ship it for real phones only.
         ndk { abiFilters += "arm64-v8a" }

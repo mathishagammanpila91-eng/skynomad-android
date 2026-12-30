@@ -203,6 +203,19 @@ class VoiceController(
         startListeningInternal()
     }
 
+    /** A yes-or-no question is about to be asked, so the mic has to open after it even if nobody was talking. */
+    fun listenForAnswer(onFinalResult: (String) -> Unit) {
+        if (conversationActive && !standby) return
+        onFinalCallback = onFinalResult
+        conversationActive = true
+        standby = false
+        failureCount = 0
+        // Ends by itself after a quiet while, and "Hey Skynomad" takes over again.
+        wokenByVoice = true
+        stayAwake()
+        sessionManager.updateState { it.copy(isConversationActive = true) }
+    }
+
     fun stopStandby() {
         if (standby) stopConversation()
     }
@@ -587,6 +600,7 @@ class VoiceController(
                 }
             },
             isUser = if (locked) lock::isOwner else null,
+            answering = sessionManager.state.value.status == AgentStatus.CONFIRMING,
             onRejected = {
                 mainHandler.post {
                     stopInternal(resetStatus = false)
@@ -648,6 +662,8 @@ class VoiceController(
             }
         }
     }
+
+    fun newVoice() = fishVoiceOut.forgetVoice()
 
     val fishVoiceOut = FishVoice(context) { text, stillWanted -> speakOnPhoneAndWait(text, stillWanted) }
     private val privateText = java.util.Collections.synchronizedList(mutableListOf<String>())

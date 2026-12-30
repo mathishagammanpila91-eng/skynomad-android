@@ -318,7 +318,7 @@ object CommandParser {
 
     private fun bare(s: String) = s.lowercase().replace('’', '\'').replace(Regex("[^\\p{L}\\p{M}\\p{N}\u200D' ]"), " ").replace(Regex("\\s+"), " ").trim()
 
-    private val yes = rx("""(?:(?:yes|yeah|yep|yup|sure|ok|okay|confirm|approve|approved|please|go ahead|do it|send it|send|correct)\s*)+""")
+    private val yes = rx("""(?:yes|yeah|yea|yep|yup|sure|ok|okay|confirm|confirmed|approve|approved|allow|proceed|correct|absolutely|please do|please|go ahead|go for it|do it|send it|send)(?:\s+(?:yes|yeah|yep|sure|ok|okay|please|go ahead|go for it|do it|do that|do so|send it|send that|send the message|send|call|allow it|approve it|confirm it|it|that|thanks|thank you|of course|you can|skynomad))*""")
     private val no = rx("""(?:(?:no|nope|cancel|stop|don't|do not|never mind|nevermind|wait)\b).*""")
     private val stop = rx("""(?:(?:please|ok|okay|hey|skynomad)\s+)*(?:stop|cancel|abort|never mind|nevermind)(?:\s+(?:it|that|this|now|please|the task|everything|skynomad|stop))*""")
     private val resume = rx("""(?:resume|continue|carry on|keep going|go on)(?:\s+(?:please|it|the task|now))*""")

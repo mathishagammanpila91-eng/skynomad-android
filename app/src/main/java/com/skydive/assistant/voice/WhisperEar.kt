@@ -95,12 +95,14 @@ class WhisperEar(context: Context) {
         /** When set, speech it rejects is never sent anywhere, and only "stop" is taken from it. */
         isUser: ((FloatArray) -> Boolean)? = null,
         onRejected: () -> Unit = {},
+        /** A short answer such as "yes" is expected, maybe straight away. */
+        answering: Boolean = false,
         onText: (String?) -> Unit
     ) {
         val mine = ++turn
         Thread {
             val result = runCatching {
-                val samples = record(mine, onSpeech, onLevel)
+                val samples = record(mine, onSpeech, onLevel, answering)
                 if (mine != turn) return@Thread
                 if (samples.isEmpty()) "" else {
                     onThinking()
@@ -123,7 +125,7 @@ class WhisperEar(context: Context) {
 
     // ponytail: loudness decides where speech starts and ends; use a voice-activity model if noisy rooms defeat it.
     @SuppressLint("MissingPermission")
-    private fun record(mine: Int, onSpeech: () -> Unit, onLevel: (Float) -> Unit): FloatArray {
+    private fun record(mine: Int, onSpeech: () -> Unit, onLevel: (Float) -> Unit, answering: Boolean): FloatArray {
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE))
         try {
@@ -140,7 +142,7 @@ class WhisperEar(context: Context) {
                 check(n > 0)
                 count++
                 val level = sqrt(chunk.take(n).sumOf { it.toDouble() * it } / n).toFloat()
-                floor = minOf(floor, level.coerceAtLeast(50f))
+                floor = quietLevel(floor, level, answering)
                 val loud = level > maxOf(floor * 3f, 500f)
                 onLevel((level / 4000f).coerceIn(0f, 1f))
                 kept.add(chunk.copyOf(n))
@@ -193,3 +195,10 @@ class WhisperEar(context: Context) {
 
     private companion object { const val RATE = 16_000 }
 }
+
+/**
+ * The background noise so far. Someone answering at once would otherwise set it to the level of
+ * their own voice, and a one-word answer would never count as speech.
+ */
+internal fun quietLevel(before: Float, now: Float, answering: Boolean): Float =
+    minOf(before, now.coerceIn(50f, if (answering) 300f else Float.MAX_VALUE))

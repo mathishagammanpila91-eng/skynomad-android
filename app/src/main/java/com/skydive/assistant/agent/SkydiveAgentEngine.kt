@@ -1457,6 +1457,7 @@ class SkydiveAgentEngine(
         }
         overlayController.setCursorBadge("Review")
         sessionManager.log("safety", "Paused for review: ${prompt.actionSummary}")
+        if (settingsRepository.settings.value.speakReplies) voiceController.listenForAnswer { submitPrompt(it, fromVoice = true) }
         voiceController.speak("${prompt.actionSummary.trimEnd('?', '.')}? Say yes or no.")
         val approved = waitingForUser { gate.await() }
         if (!approved && edited == null) sessionManager.log("safety", "Cancelled: ${prompt.actionSummary}")
