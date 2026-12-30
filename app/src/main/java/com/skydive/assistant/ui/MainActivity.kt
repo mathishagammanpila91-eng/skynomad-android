@@ -192,7 +192,9 @@ class MainActivity : ComponentActivity() {
                     notes = (it.notes + saved.notes).distinct().sortedByDescending { n -> n.at },
                     reminders = (it.reminders + saved.reminders.filter { r -> r.at > System.currentTimeMillis() }).distinctBy { r -> r.id }.sortedBy { r -> r.at },
                     shortcuts = it.shortcuts + saved.shortcuts,
-                    nicknames = it.nicknames + saved.nicknames
+                    nicknames = it.nicknames + saved.nicknames,
+                    heard = it.heard + saved.heard,
+                    routines = it.routines + saved.routines
                 )
             }
             Reminders.scheduleAll(this)

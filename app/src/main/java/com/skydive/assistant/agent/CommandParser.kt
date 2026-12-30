@@ -30,7 +30,7 @@ object CommandParser {
 
     fun parse(input: String, now: LocalDateTime = LocalDateTime.now()): AgentAction? {
         val raw = input.replace(Regex("[“”]"), "\"").replace(Regex("[‘’]"), "'").trim().trimEnd('.', '!', '?').trim()
-        return SkillParser.parseFirst(raw, now) ?: parseLevel(raw) ?: parseWhatsApp(raw) ?: parseYouTube(raw) ?: SkillParser.parse(raw, now)
+        return SkillParser.parseFirst(raw, now) ?: parseShort(raw) ?: parseLevel(raw) ?: parseWhatsApp(raw) ?: parseYouTube(raw) ?: SkillParser.parse(raw, now)
     }
 
     fun hasNextTask(s: String) = nextTask.containsMatchIn(s)
@@ -219,6 +219,58 @@ object CommandParser {
     private val levelDown = rx("""\b(?:reduce|decrease|lower|dim|down|less|quieter)\b""")
     private val levelUp = rx("""\b(?:increase|raise|boost|up|more|louder|brighten)\b""")
     private val levelFiller = rx("""\b(?:the|my|a|an|of|to|on|phone|phone's|screen|level|turn|bring|put|set|make|change|bit|little|please|it|slightly|some)\b|[,.%]""")
+
+    /** Everyday phrases that needed the AI before, though the phone can do them itself. */
+    private fun parseShort(raw: String): AgentAction? {
+        val p = raw.lowercase()
+        giveCall.matchEntire(p)?.let { return AgentAction.Call(raw.substring(it.groups[1]!!.range)) }
+        return when {
+            p == "mute" || p == "mute the phone" -> AgentAction.SetLevel(LevelTarget.MEDIA, LevelChange.To(0))
+            p == "unmute" || p == "unmute the phone" -> AgentAction.SetLevel(LevelTarget.MEDIA, LevelChange.To(50))
+            brighter.matches(p) -> AgentAction.SetLevel(LevelTarget.BRIGHTNESS, LevelChange.By(20))
+            dimmer.matches(p) -> AgentAction.SetLevel(LevelTarget.BRIGHTNESS, LevelChange.By(-20))
+            else -> null
+        }
+    }
+
+    private val giveCall = rx("""give\s+(.+?)\s+a\s+(?:call|ring)""")
+    private val brighter = rx("""(?:make\s+)?(?:the\s+|my\s+)?screen\s+brighter""")
+    private val dimmer = rx("""(?:make\s+)?(?:the\s+|my\s+)?screen\s+(?:dimmer|darker)""")
+
+    /** Spellings that sound alike get the same key: "Radika" and "Radhika", "Dinesh" and "Dhinesh". */
+    fun soundKey(s: String): String {
+        var k = bare(s).replace("ph", "f").replace("ee", "i").replace("oo", "u").replace("ou", "u").replace("ck", "k")
+        k = k.replace(Regex("(?<=[bcdgkpst])h"), "").replace('c', 'k').replace('q', 'k').replace('w', 'v').replace('z', 's').replace('y', 'i')
+        return k.replace(Regex("(.)\\1+"), "$1").replace(" ", "")
+    }
+
+    /** Contacts that sound like [query] when none has that name, closest first. Never used without asking. */
+    fun closeNames(names: List<String>, query: String): List<String> {
+        val q = soundKey(query)
+        if (q.length < 3) return emptyList()
+        val oneWord = ' ' !in bare(query)
+        return names.filter { it.isNotBlank() }.distinct()
+            .map { name ->
+                val keys = (if (oneWord) bare(name).split(' ') else emptyList()) + name
+                name to keys.maxOf { likeness(q, soundKey(it)) }
+            }
+            .filter { it.second >= 0.7f }
+            .sortedByDescending { it.second }
+            .take(3)
+            .map { it.first }
+    }
+
+    /** 1 for the same, 0 for nothing in common (edit distance over the longer one). */
+    private fun likeness(a: String, b: String): Float {
+        if (a.isEmpty() || b.isEmpty()) return 0f
+        var row = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val next = IntArray(b.length + 1).also { it[0] = i }
+            for (j in 1..b.length) next[j] = minOf(next[j - 1] + 1, row[j] + 1, row[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            row = next
+        }
+        return 1f - row[b.length].toFloat() / maxOf(a.length, b.length)
+    }
 
     private fun parseLevel(raw: String): AgentAction.SetLevel? {
         val (target, targetRx) = levelTargets.firstOrNull { it.second.containsMatchIn(raw) } ?: return null

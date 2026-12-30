@@ -52,6 +52,18 @@ fun SavedScreen(library: LibraryData, onUpdate: ((LibraryData) -> LibraryData) -
             }
         }
         item {
+            SettingsCard("Corrected names", "Learned when you answer \"Did you mean…?\"") {
+                library.heard.forEach { (heard, name) -> Entry("Heard \"$heard\"", name) { onUpdate { it.copy(heard = it.heard - heard) } } }
+                Empty(library.heard.isEmpty())
+            }
+        }
+        item {
+            SettingsCard("Taught routines", "\"Watch me work mode\"") {
+                library.routines.forEach { (name, steps) -> Entry(name, steps.joinToString(", then ") { it.label }) { onUpdate { it.copy(routines = it.routines - name) } } }
+                Empty(library.routines.isEmpty())
+            }
+        }
+        item {
             SettingsCard("Nicknames", "\"My boss is Nimal Perera\"") {
                 library.nicknames.forEach { (nick, name) -> Entry(nick, name) { onUpdate { it.copy(nicknames = it.nicknames - nick) } } }
                 Empty(library.nicknames.isEmpty())

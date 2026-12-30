@@ -315,6 +315,39 @@ def test_voice_model_loads_on_the_phone():
     assert result == "downloaded=true enrolled=true own=true short=false forgotten=true", result or "no result: the app may have crashed"
 
 
+def add_contact(name, number):
+    shell("content insert --uri content://com.android.contacts/raw_contacts --bind account_type:n: --bind account_name:n:")
+    ids = re.findall(r"_id=(\d+)", shell("content query --uri content://com.android.contacts/raw_contacts --projection _id"))
+    row = max(int(i) for i in ids)
+    for kind, value in (("name", name), ("phone_v2", number)):
+        shell(f"content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:{row} "
+              f"--bind mimetype:s:vnd.android.cursor.item/{kind} --bind data1:s:{value.replace(' ', chr(92) + ' ')}")
+
+
+def test_misheard_name_is_asked_once_and_remembered():
+    reset()
+    shell(f"pm grant {APP} android.permission.READ_CONTACTS")
+    add_contact("Radhika Perera", "0700000000")
+    bridge("prompt", "call Radika")
+    wait(lambda s: "Did you mean Radhika Perera" in s["reply"], "the question about the name")
+    bridge("prompt", "yes")
+    wait(lambda s: "Radhika Perera" in s["prompt"], "the call confirmation")
+    bridge("deny")
+    reset()
+    bridge("prompt", "give Radika a call")
+    state = wait(lambda s: "Radhika Perera" in s["prompt"], "the call confirmation, without asking about the name")
+    assert not any("Did you mean" in line for line in state["log"]), state["log"]
+    bridge("deny")
+
+
+def test_everyday_questions_do_not_need_the_ai():
+    reset()
+    for question, expected in (("what time is it", "It's "), ("how much battery do I have", "Battery is at"), ("what are my reminders", "reminders")):
+        bridge("prompt", question)
+        wait(lambda s: expected in s["reply"], question)
+    assert not fake_ai.requests, "the AI was asked"
+
+
 def main():
     fake_ai.start()
     for apk in sys.argv[3:]:
@@ -323,7 +356,8 @@ def main():
              test_blocked_app_is_never_opened_read_or_captured, test_blocked_app_opening_halfway_stops_the_task,
              test_message_on_screen_cannot_add_an_app, test_login_is_handed_over_and_continue_works,
              test_risky_buttons_ask_first, test_checkout_pay_is_the_users, test_stop_from_notification,
-             test_sending_needs_a_fingerprint, test_teach_once_repeats_the_presses, test_voice_model_loads_on_the_phone]
+             test_sending_needs_a_fingerprint, test_teach_once_repeats_the_presses, test_voice_model_loads_on_the_phone,
+             test_misheard_name_is_asked_once_and_remembered, test_everyday_questions_do_not_need_the_ai]
     failed = []
     for index, test in enumerate(tests):
         try:

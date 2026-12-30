@@ -16,6 +16,7 @@ data class LibraryData(
     val notes: List<Note> = emptyList(),
     val reminders: List<Reminder> = emptyList(),
     val shortcuts: Map<String, String> = emptyMap(), // spoken name -> command
+    val heard: Map<String, String> = emptyMap(), // a misheard name -> the contact the user confirmed
     val routines: Map<String, List<TaughtStep>> = emptyMap(), // taught by pressing the buttons
     val nicknames: Map<String, String> = emptyMap(), // "boss" -> contact name
     val history: List<HistoryItem> = emptyList(),
@@ -59,6 +60,7 @@ class Library(context: Context) {
             put("reminders", JSONArray(d.reminders.map { JSONObject().put("id", it.id).put("at", it.at).put("text", it.text) }))
             put("shortcuts", JSONObject(d.shortcuts))
             put("nicknames", JSONObject(d.nicknames))
+            put("heard", JSONObject(d.heard))
             put("routines", JSONObject().apply {
                 d.routines.forEach { (name, steps) -> put(name, JSONArray(steps.map { JSONObject().put("app", it.app).put("label", it.label) })) }
             })
@@ -77,6 +79,7 @@ class Library(context: Context) {
                 reminders = list("reminders").map { Reminder(it.getInt("id"), it.getLong("at"), it.getString("text")) },
                 shortcuts = map("shortcuts"),
                 nicknames = map("nicknames"),
+                heard = map("heard"),
                 routines = o.optJSONObject("routines")?.let { r ->
                     r.keys().asSequence().associateWith { name ->
                         val a = r.getJSONArray(name)

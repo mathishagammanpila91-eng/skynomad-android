@@ -1,5 +1,12 @@
 package com.skydive.assistant.agent
 
+import java.util.Locale
+import java.time.format.DateTimeFormatter
+import java.time.ZoneId
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import android.os.BatteryManager
 import com.skydive.assistant.SkydiveApp
 import android.net.ConnectivityManager
 import android.content.Context
@@ -198,6 +205,16 @@ class SkydiveAgentEngine(
         val asked = clean.lowercase().trim(' ', '?', '.', '!')
         val state = sessionManager.state.value
         val answer = when {
+            asked.matches(Regex("(what('s| is) the time( now)?|what time is it( now)?)")) ->
+                "It's ${LocalTime.now().format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH))}."
+            asked.matches(Regex("(what('s| is) (the date|today's date)( today)?|what (day|date) is (it|today)( today)?)")) ->
+                "It's ${LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.ENGLISH))}."
+            asked.matches(Regex("(how much battery( do i have)?( left)?|(what('s| is) (my |the )?)?battery( level| percentage)?)")) ->
+                "Battery is at ${context.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)} percent."
+            asked.matches(Regex("(what are|show|read)( me)? my reminders")) -> library.data.value.reminders
+                .filter { it.at > System.currentTimeMillis() }.take(5)
+                .joinToString(". ") { "${it.text}, ${Instant.ofEpochMilli(it.at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("EEEE h:mm a", Locale.ENGLISH))}" }
+                .ifEmpty { "You have no reminders." }
             asked.matches(Regex("(is (it|that) (done|finished)|did (it|that) work|are you (done|finished))( yet)?")) -> when {
                 activeJob?.isActive == true -> "Not yet. ${state.statusDetail}."
                 pausedTaskGoal != null -> "No, it's unfinished. Say continue to carry on."

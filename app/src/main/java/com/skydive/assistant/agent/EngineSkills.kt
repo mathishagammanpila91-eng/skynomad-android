@@ -294,12 +294,39 @@ private suspend fun SkydiveAgentEngine.who(name: String, question: String): Stri
     if (name.isBlank()) return who(clean(askUser(question)).ifBlank { throw fail("I still don't know who you mean.") }, question)
     val nick = name.lowercase().removePrefix("my ").trim()
     library.data.value.nicknames[nick]?.let { return it }
-    if (!name.startsWith("my ", ignoreCase = true)) return name
+    if (!name.startsWith("my ", ignoreCase = true)) return corrected(name)
     val contact = clean(askUser("Who is your $nick? Say the contact's name."))
     if (contact.isBlank()) throw fail("I still don't know who your $nick is.")
     library.update { it.copy(nicknames = it.nicknames + (nick to contact)) }
     sessionManager.log("agent", "Remembered: $nick is $contact.")
     return contact
+}
+
+/** A name no contact has, but one sounds like it: ask once, and remember the answer. */
+private suspend fun SkydiveAgentEngine.corrected(name: String): String {
+    if (isNumber(name.filterNot { it in " -()" }) || !allowed(Manifest.permission.READ_CONTACTS)) return name
+    val names = withContext(Dispatchers.IO) {
+        val out = ArrayList<String>()
+        context.contentResolver.query(CommonDataKinds.Phone.CONTENT_URI, arrayOf("display_name"), null, null, null)?.use { c ->
+            while (c.moveToNext()) c.getString(0)?.let(out::add)
+        }
+        out.distinct()
+    }
+    if (CommandParser.pickContact(names, name).isNotEmpty()) return name
+    val key = name.lowercase().trim()
+    library.data.value.heard[key]?.takeIf { it in names }?.let { return it }
+    val close = CommandParser.closeNames(names, name)
+    if (close.isEmpty()) return name
+    val answer = askUser("I heard $name. Did you mean ${close.joinToString(" or ")}?").trim(' ', '.', '!', '?')
+    val chosen = when {
+        CommandParser.yesNo(answer) == true && close.size == 1 -> close[0]
+        // Not a contact after all (a group, say): carry on with what was heard.
+        CommandParser.yesNo(answer) == false -> return name
+        else -> CommandParser.pickContact(close, answer).singleOrNull() ?: CommandParser.pickContact(names, answer).singleOrNull()
+    } ?: throw fail("I'm not sure who you meant, so I stopped.")
+    library.update { it.copy(heard = it.heard + (key to chosen)) }
+    sessionManager.log("agent", "Remembered: \"$name\" means $chosen.")
+    return chosen
 }
 
 /** The phone's own model answers first; the online AI only when it can't. */

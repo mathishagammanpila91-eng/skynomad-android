@@ -17,6 +17,7 @@ A voice assistant that uses your phone for you. Say what you want, and Skynomad 
 
 Optional, each off until you switch it on in Settings:
 
+- **Misheard names** are matched to your contacts and checked with you ("Did you mean Radhika?"), then remembered. You can delete any under Saved.
 - **Fingerprint before sending.** Your fingerprint or screen lock before a message is sent or a call placed by Skynomad. Unlabelled icon buttons may not be recognised.
 - **Teach me once.** Say "watch me work mode", press the buttons, then "done teaching". "Work mode" repeats them. Button presses only: no typing or scrolling.
 - **Only respond to my voice.** Ignores other people's voice commands (needs the Whisper download plus a 30 MB voice model). It is not security: a recording of you would pass.
