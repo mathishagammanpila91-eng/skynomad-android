@@ -2,7 +2,7 @@ name: Build Skynomad APK
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "claude/friendly-goldberg-79a1mn" ]
     tags: [ "v*" ]
   workflow_dispatch:
 
@@ -42,6 +42,13 @@ jobs:
 
       - name: Test and build compact release APK
         run: gradle testDebugUnitTest assembleRelease --no-daemon
+
+      # A different key would refuse to install over the copy already on the phone.
+      - name: Check it is signed with the same key as before
+        if: env.SKYNOMAD_SIGNING != ''
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | tee "$RUNNER_TEMP/cert.txt"
+          grep -q "SHA-256 digest: 87aa0672887d7b1c573566f1eef23852325a0f30760181f50f4b5d94cae34bc2" "$RUNNER_TEMP/cert.txt"
 
       # Without the release key the APK has a throwaway signature and could never update an installed copy.
       - name: Upload APK artifact
