@@ -1,5 +1,6 @@
 package com.skydive.assistant.voice
 
+import com.skydive.assistant.agent.CommandParser
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioFormat
@@ -89,6 +90,9 @@ class WhisperEar(context: Context) {
         onLevel: (Float) -> Unit,
         onThinking: () -> Unit,
         online: ((FloatArray) -> String?)? = null,
+        /** When set, speech it rejects is never sent anywhere, and only "stop" is taken from it. */
+        isUser: ((FloatArray) -> Boolean)? = null,
+        onRejected: () -> Unit = {},
         onText: (String?) -> Unit
     ) {
         val mine = ++turn
@@ -98,6 +102,15 @@ class WhisperEar(context: Context) {
                 if (mine != turn) return@Thread
                 if (samples.isEmpty()) "" else {
                     onThinking()
+                    if (isUser != null && !isUser(samples)) {
+                        // Anyone may stop a task.
+                        val said = if (ready()) transcribe(samples, language) else null
+                        if (said == null || !CommandParser.isStop(said)) {
+                            if (mine == turn) onRejected()
+                            return@Thread
+                        }
+                        return@runCatching said
+                    }
                     // Online first when asked for; the phone's Whisper is the fallback.
                     online?.invoke(samples) ?: if (ready()) transcribe(samples, language) else return@runCatching null
                 }

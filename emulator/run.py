@@ -238,6 +238,83 @@ def test_stop_from_notification():
     assert len(fake_ai.requests) == count, "still working after Stop"
 
 
+def tap_on(label):
+    x, y = bridge("look")["points"][label].split()
+    shell(f"input tap {x} {y}")
+    time.sleep(2)
+
+
+def press_send():
+    reset()
+    open_app("chat")
+    bridge("prompt", "tap Send")
+    wait(lambda s: s["status"] == "CONFIRMING", "the question before sending", 20)
+    bridge("approve")
+
+
+def test_sending_needs_a_fingerprint():
+    bridge("flag", "fingerprint on")
+    bridge("rule", PKG["chat"] + " ALLOW")
+    try:
+        press_send()
+        wait(said("screen lock"), "the refusal without a screen lock")
+        assert "chat tapped Send" not in presses()
+
+        shell("locksettings set-pin 1234")
+        press_send()
+        wait(lambda s: s["detail"] == "Waiting for your fingerprint", "the unlock prompt")
+        time.sleep(3)
+        shell("input keyevent KEYCODE_BACK")
+        wait(said("didn't get your fingerprint"), "the refusal after backing out")
+        assert "chat tapped Send" not in presses(), presses()
+
+        press_send()
+        wait(lambda s: s["detail"] == "Waiting for your fingerprint", "the unlock prompt")
+        time.sleep(3)
+        shell("input text 1234")
+        shell("input keyevent KEYCODE_ENTER")
+        deadline = time.time() + 30
+        while time.time() < deadline and "chat tapped Send" not in presses():
+            time.sleep(1)
+        assert "chat tapped Send" in presses(), (presses(), bridge("state")["log"])
+    finally:
+        shell("locksettings clear --old 1234", check=False)
+        bridge("flag", "fingerprint off")
+
+
+def test_teach_once_repeats_the_presses():
+    reset()
+    bridge("flag", "teach on")
+    bridge("rule", PKG["shop"] + " ALLOW")
+    open_app("shop")
+    bridge("prompt", "watch me groceries")
+    wait(lambda s: "I'm watching" in s["reply"], "the lesson to start")
+    tap_on("Refresh")
+    tap_on("Buy")
+    bridge("prompt", "done teaching")
+    wait(lambda s: "Saved groceries: Refresh, then Buy" in s["reply"], "the routine to be saved")
+
+    reset()
+    open_app("shop")
+    bridge("prompt", "groceries")
+    wait(lambda s: s["status"] == "CONFIRMING", "the question before Buy", 30)
+    assert presses().count("shop tapped Refresh") == 1 and "shop tapped Buy" not in presses(), presses()
+    bridge("approve")
+    wait(said("Finished groceries"), "the end of the routine")
+    assert "shop tapped Buy" in presses(), presses()
+    bridge("flag", "teach off")
+
+
+def test_voice_model_loads_on_the_phone():
+    bridge("voicecheck")
+    deadline = time.time() + 180
+    result = ""
+    while time.time() < deadline and not result:
+        time.sleep(3)
+        result = shell(f"run-as {APP} cat files/voice_result.txt", check=False).strip()
+    assert result == "downloaded=true enrolled=true own=true short=false forgotten=true", result or "no result: the app may have crashed"
+
+
 def main():
     fake_ai.start()
     for apk in sys.argv[3:]:
@@ -245,7 +322,8 @@ def main():
     tests = [test_update_keeps_key_and_settings, test_defaults, test_rejected_tap_never_says_done, test_ask_every_time_asks_once,
              test_blocked_app_is_never_opened_read_or_captured, test_blocked_app_opening_halfway_stops_the_task,
              test_message_on_screen_cannot_add_an_app, test_login_is_handed_over_and_continue_works,
-             test_risky_buttons_ask_first, test_checkout_pay_is_the_users, test_stop_from_notification]
+             test_risky_buttons_ask_first, test_checkout_pay_is_the_users, test_stop_from_notification,
+             test_sending_needs_a_fingerprint, test_teach_once_repeats_the_presses, test_voice_model_loads_on_the_phone]
     failed = []
     for index, test in enumerate(tests):
         try:

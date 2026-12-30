@@ -149,7 +149,12 @@ data class SkydiveSettings(
     val turbo: Boolean = false, // skip the cursor glide
     val strength: String = "AUTO", // a Strength name
     val whisper: Boolean = false, // listen with Whisper once its model is downloaded
-    val fishVoice: Boolean = false, // send speech to Fish Audio's free model through OpenRouter
+    val fishVoice: Boolean = false,
+    /** Fingerprint or screen lock before Skynomad sends a message or places a call. */
+    val fingerprintSend: Boolean = false,
+    val teachOnce: Boolean = false,
+    /** Voice commands are only taken from the voice recorded on this phone. */
+    val voiceLock: Boolean = false, // send speech to Fish Audio's free model through OpenRouter
     val effort: String = "" // how hard the model thinks; set per request, never saved
 ) {
     val onOpenRouter: Boolean get() = "openrouter.ai" in baseUrl

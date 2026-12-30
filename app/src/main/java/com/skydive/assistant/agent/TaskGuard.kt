@@ -3,6 +3,7 @@ package com.skydive.assistant.agent
 import com.skydive.assistant.data.AgentAction
 import com.skydive.assistant.data.SafetyPrompt
 import com.skydive.assistant.safety.AppRule
+import com.skydive.assistant.safety.Fingerprint
 import com.skydive.assistant.safety.HandOver
 import com.skydive.assistant.safety.TaskScope
 import com.skydive.assistant.safety.pressChecked
@@ -106,12 +107,33 @@ internal suspend fun SkydiveAgentEngine.beforeAction(action: AgentAction) {
     }
 }
 
+/** One fingerprint covers the next minute of the same task: a call is often two or three presses. */
+internal suspend fun SkydiveAgentEngine.requireFingerprint(what: String) {
+    if (!settingsRepository.settings.value.fingerprintSend) return
+    if (System.currentTimeMillis() - unlockedAt < 60_000L) return
+    if (!Fingerprint.hasLock(context)) throw Halt("Set a screen lock or fingerprint on this phone first. I didn't $what.")
+    SkydiveAccessibilityService.instance?.ignoreTouches(65_000L)
+    acting("Waiting for your fingerprint")
+    val ok = try { Fingerprint.ask(context, what) } finally { SkydiveAccessibilityService.instance?.ignoreTouches(1_500L) }
+    if (!ok) throw Halt("I didn't get your fingerprint, so I didn't $what.")
+    unlockedAt = System.currentTimeMillis()
+    // Wait for the app underneath to come back before touching it.
+    waitFor(3_000L) { if (frontApp() != context.packageName) true else null }
+    delay(400L)
+}
+
 /** A tap or long press that is checked: repeated once only when harmless, otherwise reported. */
 internal suspend fun SkydiveAgentEngine.press(x: Float, y: Float, label: String, long: Boolean = false) {
     val a11y = SkydiveAccessibilityService.instance
         ?: throw SkydiveAgentEngine.StepFailed("Turn on Accessibility Screen Control for Skynomad so I can use the screen.", tryAi = false)
     beforeTouch()
-    val name = SafetyGuard.labelAt(a11y.snapshotScreenNodes(), x, y).ifBlank { label }
+    fun under() = SafetyGuard.labelAt(a11y.snapshotScreenNodes(), x, y).ifBlank { label }
+    val name = under()
+    if (settingsRepository.settings.value.fingerprintSend && (Fingerprint.isSendOrCall(name) || Fingerprint.isSendOrCall(label))) {
+        requireFingerprint("press ${name.take(40)}")
+        beforeTouch()
+        if (under() != name) throw SkydiveAgentEngine.StepFailed("The screen changed while you were unlocking, so I didn't press anything.", tryAi = false)
+    }
     val landed = pressChecked(
         attempt = { a11y.performTap(x, y, if (long) 620L else 65L) },
         mayRetry = {

@@ -1,5 +1,6 @@
 package com.skydive.assistant.agent
 
+import com.skydive.assistant.SkydiveApp
 import android.net.ConnectivityManager
 import android.content.Context
 import android.content.Intent
@@ -52,7 +53,7 @@ class SkydiveAgentEngine(
     internal val sessionManager: SessionManager,
     internal val overlayController: OverlayController,
     private val screenCaptureManager: ScreenCaptureManager,
-    private val voiceController: VoiceController,
+    internal val voiceController: VoiceController,
     internal val library: Library,
     internal val appRules: AppRules
 ) {
@@ -77,6 +78,8 @@ class SkydiveAgentEngine(
     internal var scope: Set<String> = emptySet()
     internal val granted = HashSet<String>()
     private var waitingHandOver = false
+    internal var unlockedAt = 0L
+    internal val teacher get() = SkydiveApp.instance.teacher
 
     /** The message waiting for "yes", so "change it to …" can correct it. */
     private var editing: String? = null
@@ -109,6 +112,8 @@ class SkydiveAgentEngine(
     private fun handlePrompt(clean: String, fromVoice: Boolean) {
         // While the user signs in or pays, only "continue", "stop" or a typed command are heard, and nothing else is kept.
         if (waitingHandOver && fromVoice && !CommandParser.isResume(clean) && !CommandParser.isStop(clean)) return
+
+        if (!waitingHandOver && safetyGate == null && teaching(clean)) return
 
         if (clean.equals("stop listening", ignoreCase = true) ||
             clean.equals("end conversation", ignoreCase = true) ||
@@ -183,6 +188,8 @@ class SkydiveAgentEngine(
         }
         library.update { it.copy(lastCommand = goal) }
         // A shortcut's steps are used as they are, so one shortcut can't loop into another.
+        val routine = if (settingsRepository.settings.value.teachOnce) library.routine(goal) else null
+        if (routine != null) return startTask(goal, keepHistory = false) { runRoutine(routine.first, routine.second) }
         startTask(library.shortcut(goal) ?: goal, keepHistory = false)
     }
 
@@ -276,7 +283,9 @@ class SkydiveAgentEngine(
     }
 
     /** [keepHistory] = continuing an earlier goal: goes to the AI, which can see what was already done. */
-    private fun startTask(goal: String, keepHistory: Boolean, sameTask: Boolean = keepHistory) {
+    private fun startTask(goal: String, keepHistory: Boolean, sameTask: Boolean = keepHistory, work: (suspend () -> Unit)? = null) {
+        unlockedAt = 0L
+        teacher.cancel()
         activeJob?.cancel()
         safetyGate?.complete(false)
         safetyGate = null
@@ -302,7 +311,7 @@ class SkydiveAgentEngine(
         watchScreen()
 
         activeJob = mainScope.launch {
-            guarded(goal) { runLoop(goal, skipLocal = keepHistory) }
+            guarded(goal) { if (work != null) work() else runLoop(goal, skipLocal = keepHistory) }
         }
     }
 
@@ -903,6 +912,7 @@ class SkydiveAgentEngine(
                     press(action.x, action.y, "the text box")
                     delay(240L)
                 }
+                if (action.submit && nodes.any { Regex("message|reply|comment", RegexOption.IGNORE_CASE).containsMatchIn(it.label) }) requireFingerprint("send a message")
                 val ok = typeHumanLike(a11y, action.text, action.x, action.y, action.submit, speed)
                 if (!ok) {
                     checkScreen()

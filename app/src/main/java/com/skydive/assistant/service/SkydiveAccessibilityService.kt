@@ -94,6 +94,15 @@ class SkydiveAccessibilityService : AccessibilityService() {
         }
         // Waiting for the user to sign in or pay: their taps are not looked at.
         if (handsOff) return
+        val teacher = SkydiveApp.instance.teacher
+        if (teacher.active && type == AccessibilityEvent.TYPE_VIEW_CLICKED && pkg.isNotEmpty()) {
+            when {
+                rules.isBlocked(pkg) -> teacher.abort("${rules.label(pkg)} is set to \"Don't allow\".")
+                rules.isSystemScreen(pkg) -> Unit // home screen, keyboard, system panels
+                HandOver.detect(snapshotScreenNodes(300)) != null -> teacher.abort("A sign-in or payment screen came up.")
+                else -> teacher.record(event, pkg)
+            }
+        }
 
         val now = System.currentTimeMillis()
         if (now < suppressTakeoverUntilMs) return
@@ -112,6 +121,11 @@ class SkydiveAccessibilityService : AccessibilityService() {
         if (now - at > 5_000L) return false
         val source = event.source ?: return true // the tapped view is already gone
         return Rect().also { source.getBoundsInScreen(it) }.contains(x, y)
+    }
+
+    /** The user's own presses on the fingerprint screen are not them taking over. */
+    fun ignoreTouches(ms: Long) {
+        suppressTakeoverUntilMs = System.currentTimeMillis() + ms
     }
 
     override fun onInterrupt() {

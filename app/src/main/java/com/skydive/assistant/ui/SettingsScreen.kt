@@ -67,7 +67,9 @@ fun SettingsScreen(
     onRemoveModel: () -> Unit,
     whisperStatus: String,
     onDownloadWhisper: () -> Unit,
-    onRemoveWhisper: () -> Unit
+    onRemoveWhisper: () -> Unit,
+    voiceLockStatus: String,
+    onTeachVoice: () -> Unit
 ) {
     // Skynomad never presses its own settings, so it can't change its own safety choices.
     DisposableEffect(Unit) {
@@ -186,6 +188,26 @@ fun SettingsScreen(
                     TextButton(onClick = onDownloadWhisper) { Text("Download", color = SkydiveCyan) }
                     TextButton(onClick = onRemoveWhisper) { Text("Remove", color = SkydiveMuted) }
                 }
+            }
+        }
+
+        item {
+            SettingsCard("Only respond to my voice", "Ignores other people's voice commands. Needs Whisper above. A recording of you would still get through, so it isn't security.") {
+                Text(voiceLockStatus, color = SkydiveText, fontSize = 13.sp)
+                ToggleRow("Only my voice", settings.voiceLock) { v -> onUpdate { it.copy(voiceLock = v) } }
+                TextButton(onClick = onTeachVoice) { Text("Teach my voice (30 MB, then 3 sentences)", color = SkydiveCyan) }
+            }
+        }
+
+        item {
+            SettingsCard("Fingerprint before sending", "Asks for your fingerprint or screen lock before Skynomad sends a message or places a call.") {
+                ToggleRow("Ask for my fingerprint", settings.fingerprintSend) { v -> onUpdate { it.copy(fingerprintSend = v) } }
+            }
+        }
+
+        item {
+            SettingsCard("Teach me once", "Say \"watch me work mode\", press the buttons, then \"done teaching\". Say \"work mode\" to repeat them. It learns button presses only, not typing or scrolling.") {
+                ToggleRow("Let me teach it", settings.teachOnce) { v -> onUpdate { it.copy(teachOnce = v) } }
             }
         }
 

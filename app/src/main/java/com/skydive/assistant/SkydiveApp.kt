@@ -25,6 +25,7 @@ class SkydiveApp : Application() {
         private set
     lateinit var library: Library
         private set
+    val teacher = com.skydive.assistant.agent.Teacher()
     lateinit var appRules: AppRules
         private set
     lateinit var screenCaptureManager: ScreenCaptureManager

@@ -15,6 +15,12 @@ A voice assistant that uses your phone for you. Say what you want, and Skynomad 
 
 **Download:** get the APK from the [Releases page](https://github.com/mathishagammanpila91-eng/skynomad-android/releases/latest). Updates from there install over your current version and keep your settings (1.3.0 or later).
 
+Optional, each off until you switch it on in Settings:
+
+- **Fingerprint before sending.** Your fingerprint or screen lock before a message is sent or a call placed by Skynomad. Unlabelled icon buttons may not be recognised.
+- **Teach me once.** Say "watch me work mode", press the buttons, then "done teaching". "Work mode" repeats them. Button presses only: no typing or scrolling.
+- **Only respond to my voice.** Ignores other people's voice commands (needs the Whisper download plus a 30 MB voice model). It is not security: a recording of you would pass.
+
 ## New in 1.7: safety and control
 
 - **Your choice for every app** (Settings > Apps Skynomad may use): *Always allow*, *Ask every time* or *Don't allow*. New apps start on *Ask every time*, which asks once per task. Sending, paying and deleting still ask, whatever you choose.

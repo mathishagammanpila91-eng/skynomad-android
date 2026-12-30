@@ -109,6 +109,42 @@ class MainActivity : ComponentActivity() {
     }
 
     private var whisperStatus by mutableStateOf("")
+    private var voiceLockStatus by mutableStateOf("")
+
+    private fun teachVoice() {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 41)
+            return
+        }
+        val voice = SkydiveApp.instance.voiceController
+        if (voiceLockStatus.startsWith("Downloading") || voiceLockStatus.startsWith("Listening")) return
+        lifecycleScope.launch {
+            voiceLockStatus = "Downloading the voice model…"
+            if (!voice.lock.download()) {
+                voiceLockStatus = "The download didn't finish. Try again."
+                return@launch
+            }
+            val recordings = ArrayList<FloatArray>()
+            fun next() {
+                voiceLockStatus = "Listening, ${recordings.size + 1} of 3: say a full sentence in your normal voice"
+                voice.recordSample { samples ->
+                    if (samples.size < 24_000) {
+                        voiceLockStatus = "I didn't catch enough. Tap Teach my voice to start again."
+                        return@recordSample
+                    }
+                    recordings.add(samples)
+                    if (recordings.size < 3) next() else {
+                        voiceLockStatus = "Saving…"
+                        lifecycleScope.launch {
+                            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { voice.lock.enroll(recordings) }
+                            voiceLockStatus = if (ok) "Your voice is saved. Turn on \"Only my voice\"." else "That didn't work. Try again."
+                        }
+                    }
+                }
+            }
+            next()
+        }
+    }
 
     private fun showWhisperStatus() {
         if (!whisperStatus.startsWith("Downloading")) whisperStatus = if (SkydiveApp.instance.voiceController.ear.ready()) "Downloaded" else "Not downloaded"
@@ -315,6 +351,8 @@ class MainActivity : ComponentActivity() {
                                 },
                                 whisperStatus = whisperStatus,
                                 onDownloadWhisper = { downloadWhisper() },
+                                voiceLockStatus = voiceLockStatus.ifEmpty { if (app.voiceController.lock.ready()) "Your voice is saved" else "Not set up" },
+                                onTeachVoice = { teachVoice() },
                                 onRemoveWhisper = {
                                     app.voiceController.ear.remove()
                                     whisperStatus = ""

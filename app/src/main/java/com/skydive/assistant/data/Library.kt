@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class HistoryItem(val at: Long, val command: String, val result: String)
+data class TaughtStep(val app: String, val label: String)
 data class Note(val at: Long, val text: String)
 data class Reminder(val id: Int, val at: Long, val text: String)
 
@@ -15,6 +16,7 @@ data class LibraryData(
     val notes: List<Note> = emptyList(),
     val reminders: List<Reminder> = emptyList(),
     val shortcuts: Map<String, String> = emptyMap(), // spoken name -> command
+    val routines: Map<String, List<TaughtStep>> = emptyMap(), // taught by pressing the buttons
     val nicknames: Map<String, String> = emptyMap(), // "boss" -> contact name
     val history: List<HistoryItem> = emptyList(),
     val lastCommand: String = "",
@@ -38,6 +40,12 @@ class Library(context: Context) {
         it.copy(history = (listOf(HistoryItem(System.currentTimeMillis(), command, result)) + it.history).take(200))
     }
 
+    fun routine(phrase: String): Pair<String, List<TaughtStep>>? {
+        val said = phrase.lowercase().trim(' ', '.', '!', '?')
+        val bare = said.replace(Regex("^(?:run|start|do)\\s+(?:my\\s+|the\\s+)?|\\s+(?:please|routine)$"), "")
+        return listOf(said, bare).firstNotNullOfOrNull { key -> _data.value.routines[key]?.let { key to it } }
+    }
+
     fun shortcut(phrase: String): String? {
         val key = phrase.lowercase().trim(' ', '.', '!', '?').replace(Regex("^(?:run|start|activate|turn on|do)\\s+(?:my\\s+|the\\s+)?|\\s+(?:please|shortcut)$"), "")
         val all = _data.value.shortcuts
@@ -51,6 +59,9 @@ class Library(context: Context) {
             put("reminders", JSONArray(d.reminders.map { JSONObject().put("id", it.id).put("at", it.at).put("text", it.text) }))
             put("shortcuts", JSONObject(d.shortcuts))
             put("nicknames", JSONObject(d.nicknames))
+            put("routines", JSONObject().apply {
+                d.routines.forEach { (name, steps) -> put(name, JSONArray(steps.map { JSONObject().put("app", it.app).put("label", it.label) })) }
+            })
             if (everything) {
                 put("history", JSONArray(d.history.map { JSONObject().put("at", it.at).put("command", it.command).put("result", it.result) }))
                 put("lastCommand", d.lastCommand)
@@ -66,6 +77,12 @@ class Library(context: Context) {
                 reminders = list("reminders").map { Reminder(it.getInt("id"), it.getLong("at"), it.getString("text")) },
                 shortcuts = map("shortcuts"),
                 nicknames = map("nicknames"),
+                routines = o.optJSONObject("routines")?.let { r ->
+                    r.keys().asSequence().associateWith { name ->
+                        val a = r.getJSONArray(name)
+                        (0 until a.length()).map { a.getJSONObject(it).let { s -> TaughtStep(s.getString("app"), s.getString("label")) } }
+                    }
+                }.orEmpty(),
                 history = list("history").map { HistoryItem(it.getLong("at"), it.getString("command"), it.getString("result")) },
                 lastCommand = o.optString("lastCommand"),
                 lastOffice = map("lastOffice")

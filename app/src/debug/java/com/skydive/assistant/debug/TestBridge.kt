@@ -13,9 +13,11 @@ import com.skydive.assistant.safety.AppRule
 import com.skydive.assistant.service.NotificationReader
 import com.skydive.assistant.service.SkydiveAccessibilityService
 import com.skydive.assistant.service.TaskNotifier
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.sin
 
 /** Lets the emulator tests drive Skynomad. Debug builds only. */
 class TestBridge : BroadcastReceiver() {
@@ -37,6 +39,13 @@ class TestBridge : BroadcastReceiver() {
             "rule" -> arg.split(' ').let { (pkg, rule) -> app.appRules.set(pkg, AppRule.valueOf(rule)) }
             "reject" -> SkydiveAccessibilityService.refuseForTest = if (arg == "on") ({ true }) else null
             "clear" -> app.sessionManager.clearActivities()
+            "flag" -> arg.split(' ').let { (name, value) ->
+                app.settingsRepository.update {
+                    val on = value == "on"
+                    if (name == "fingerprint") it.copy(fingerprintSend = on) else it.copy(teachOnce = on)
+                }
+            }
+            "voicecheck" -> Thread { voiceCheck(context) }.start()
         }
         val state = app.sessionManager.state.value
         val a11y = SkydiveAccessibilityService.instance
@@ -55,11 +64,25 @@ class TestBridge : BroadcastReceiver() {
             .put("promotable", // Android 16 method, newer than the SDK this compiles against.
                 if (Build.VERSION.SDK_INT >= 36 && note != null) Notification::class.java.getMethod("hasPromotableCharacteristics").invoke(note) as Boolean else false)
         if (intent.getStringExtra("cmd") == "look") {
+            json.put("points", JSONObject().apply { a11y?.snapshotScreenNodes()?.forEach { put(it.label, "${it.centerX.toInt()} ${it.centerY.toInt()}") } })
             json.put("seen", JSONArray(a11y?.snapshotScreenNodes()?.map { it.label }.orEmpty()))
                 .put("text", JSONArray(a11y?.readText().orEmpty()))
                 .put("mayCapture", a11y?.mayCapture() == true)
                 .put("notifications", JSONArray(NotificationReader.instance?.items()?.map { "${it.title} ${it.text}" }.orEmpty()))
         }
         File(context.filesDir, "test_state.json").writeText(json.toString())
+    }
+
+    /** Loads the real voice model on the device. No speech here, so it only proves a sound matches itself. */
+    private fun voiceCheck(context: Context) {
+        val lock = SkydiveApp.instance.voiceController.lock
+        val result = File(context.filesDir, "voice_result.txt")
+        val tone = FloatArray(48_000) { i -> (0.3 * sin(i * 0.05) + 0.2 * sin(i * 0.31) + 0.1 * sin(i * 0.77)).toFloat() * (if (i / 4000 % 2 == 0) 1f else 0.3f) }
+        val downloaded = runBlocking { lock.download() }
+        val enrolled = downloaded && lock.enroll(listOf(tone, tone, tone))
+        val own = enrolled && lock.isOwner(tone)
+        val short = enrolled && lock.isOwner(tone.copyOf(4_000))
+        lock.forget()
+        result.writeText("downloaded=$downloaded enrolled=$enrolled own=$own short=$short forgotten=${!lock.enrolled()}")
     }
 }

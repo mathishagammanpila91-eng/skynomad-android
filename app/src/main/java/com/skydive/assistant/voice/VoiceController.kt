@@ -62,6 +62,8 @@ class VoiceController(
 
     val ear = WhisperEar(context)
     private val fish = FishEar()
+    val lock = VoiceLock(context)
+    private val locked get() = settingsRepository.settings.value.voiceLock
     private var whisperFailed = false
 
     /** Contact and app names, so the recognizer is more likely to hear them right. */
@@ -97,6 +99,8 @@ class VoiceController(
         if (standby) {
             livePartial = ""
             text = CommandParser.afterWakeWord(spoken) ?: return scheduleRearm(200L)
+            // The wake word is heard by the phone, which gives no audio to check: ask for the command again.
+            if (locked) text = ""
             standby = false
             wokenByVoice = true
             stayAwake()
@@ -305,7 +309,11 @@ class VoiceController(
             loadNames()
 
             val online = useFish()
-            if (!standby && (online || (!whisperFailed && settingsRepository.settings.value.whisper && ear.ready()))) {
+            if (!standby && locked && !(lock.ready() && ear.ready())) {
+                voiceUnavailable("\"Only my voice\" is on, but Whisper or your voice print is missing. Type instead, or fix it in Settings.")
+                return@post
+            }
+            if (!standby && (locked || online || (!whisperFailed && settingsRepository.settings.value.whisper && ear.ready()))) {
                 listenWithWhisper(online)
                 return@post
             }
@@ -513,6 +521,20 @@ class VoiceController(
             !SkydiveAccessibilityService.handsOff && SkydiveAccessibilityService.instance?.blockedApp() == null
     }
 
+    private fun voiceUnavailable(message: String) {
+        conversationActive = false
+        stopInternal(resetStatus = false)
+        sessionManager.log("agent", message)
+        sessionManager.updateState { it.copy(isConversationActive = false, isListening = false, status = AgentStatus.ERROR, latestReply = message) }
+    }
+
+    /** One sentence for teaching the owner's voice. [done] gets an empty array if nothing was heard. */
+    fun recordSample(done: (FloatArray) -> Unit) {
+        stopConversation()
+        var heard = FloatArray(0)
+        ear.listen("en", onSpeech = {}, onLevel = {}, onThinking = {}, online = { heard = it; "" }) { mainHandler.post { done(heard) } }
+    }
+
     private fun listenWithWhisper(online: Boolean) {
         val chosen = settingsRepository.settings.value.voiceLanguage.takeUnless { it.startsWith("si") }.orEmpty()
         val language = chosen.ifEmpty { Locale.getDefault().toLanguageTag() }.substringBefore('-')
@@ -527,11 +549,21 @@ class VoiceController(
                 // Asked again: a sign-in screen may have appeared while the user was speaking.
                 if (SkydiveAccessibilityService.handsOff) null else fish.transcribe(samples, settingsRepository.settings.value.apiKey)
             },
+            isUser = if (locked) lock::isOwner else null,
+            onRejected = {
+                mainHandler.post {
+                    stopInternal(resetStatus = false)
+                    showVoiceStatus("That didn't sound like you")
+                    scheduleRearm(600L)
+                }
+            },
             onText = { text ->
                 mainHandler.post {
                     stopInternal(resetStatus = false)
                     when {
                         // The phone's recognizer takes over. A Fish failure says nothing about Whisper.
+                        // Never to the phone's recognizer while locked: it can't check who is speaking.
+                        text == null && locked -> voiceUnavailable("I couldn't work out the words. Type instead.")
                         text == null -> {
                             if (!online) whisperFailed = true else showVoiceStatus("Online voice unavailable · please say that again")
                             scheduleRearm(300L)

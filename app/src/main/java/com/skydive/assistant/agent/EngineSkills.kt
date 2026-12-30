@@ -171,7 +171,7 @@ internal suspend fun SkydiveAgentEngine.runSkill(action: AgentAction, speed: Act
             report("Saved. When you say \"${action.name}\", I'll ${action.steps}.")
         }
         is AgentAction.ListShortcuts -> {
-            val all = library.data.value.shortcuts
+            val all = library.data.value.shortcuts + library.data.value.routines
             report(if (all.isEmpty()) "You have no shortcuts. Say: when I say work mode, turn on do not disturb." else "Your shortcuts: ${all.keys.joinToString(", ")}.")
         }
         is AgentAction.SaveNickname -> {
@@ -181,8 +181,8 @@ internal suspend fun SkydiveAgentEngine.runSkill(action: AgentAction, speed: Act
         is AgentAction.Forget -> {
             val key = action.name.lowercase().removePrefix("my ")
             val d = library.data.value
-            if (key !in d.shortcuts && key !in d.nicknames) throw fail("I don't have a shortcut or nickname called ${action.name}.")
-            library.update { it.copy(shortcuts = it.shortcuts - key, nicknames = it.nicknames - key) }
+            if (key !in d.shortcuts && key !in d.nicknames && key !in d.routines) throw fail("I don't have a shortcut or nickname called ${action.name}.")
+            library.update { it.copy(shortcuts = it.shortcuts - key, nicknames = it.nicknames - key, routines = it.routines - key) }
             report("Forgot ${action.name}.")
         }
         is AgentAction.ReadHistory -> {
@@ -241,7 +241,7 @@ private fun SkydiveAgentEngine.screen(): SkydiveAccessibilityService = SkydiveAc
     ?: throw fail("Turn on Accessibility Screen Control for Skynomad so I can use the screen.")
 
 /** Nothing is handed to a "Don't allow" app, not even to open it. */
-private fun SkydiveAgentEngine.start(intent: Intent) {
+internal fun SkydiveAgentEngine.start(intent: Intent) {
     val target = intent.component?.packageName ?: intent.`package` ?: context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
     if (target != null && target != context.packageName && appRules.isBlocked(target)) throw Halt(neverOpenMessage(appRules.label(target)))
     context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -516,6 +516,7 @@ private suspend fun SkydiveAgentEngine.call(spoken: String): Boolean {
     val (name, number) = if (isNumber(who)) who to who else lookUp(who, email = false) ?: throw fail("I need permission to read your contacts before I can call $who.")
     val dialer = appRules.defaults().dialer
     if (!confirm("Call $name?", "Phone call", if (name == number) "Call $number?" else "Call $name on $number?", dialer.takeIf { outOfScope(it) })) return false
+    requireFingerprint("call $name")
     acting("Calling $name")
     val tel = Uri.fromParts("tel", number, null)
     if (allowed(Manifest.permission.CALL_PHONE)) {
@@ -535,6 +536,7 @@ private suspend fun SkydiveAgentEngine.sms(action: AgentAction.Sms): Boolean {
     val text = action.text.ifBlank { askUser("What should I say to $name?") }
     val messages = appRules.defaults().sms
     val final = confirmText("Text $name?", "SMS · your operator may charge for it", text, messages.takeIf { outOfScope(it) }) { "Text \"$it\" to $name?" } ?: return false
+    if (allowed(Manifest.permission.SEND_SMS)) requireFingerprint("text $name")
     acting("Sending text")
     if (!allowed(Manifest.permission.SEND_SMS)) {
         openIntent(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)).putExtra("sms_body", final), "I couldn't open the messages app.")
@@ -619,6 +621,7 @@ private suspend fun SkydiveAgentEngine.reply(action: AgentAction.ReplyNotificati
     val text = action.text.ifBlank { askUser("What should I reply to ${item.title}?") }
     val app = item.packageName.takeIf { outOfScope(it) }
     val final = confirmText("Reply to ${item.title}?", item.app, text, app) { "Reply \"$it\" to ${item.title} on ${item.app}?" } ?: return false
+    requireFingerprint("reply to ${item.title}")
     runCatching { item.reply(service, final) }.onFailure { throw fail("That message is gone, so I couldn't reply.") }
     report("Replied \"$final\" to ${item.title}.")
     return true
