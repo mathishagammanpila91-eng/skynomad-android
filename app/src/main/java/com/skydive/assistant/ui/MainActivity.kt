@@ -194,6 +194,7 @@ class MainActivity : ComponentActivity() {
                     shortcuts = it.shortcuts + saved.shortcuts,
                     nicknames = it.nicknames + saved.nicknames,
                     heard = it.heard + saved.heard,
+                    quick = it.quick + saved.quick,
                     routines = it.routines + saved.routines
                 )
             }
@@ -377,6 +378,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissions()
+        com.skydive.assistant.SkydiveApp.instance.warmUp()
     }
 
     private fun refreshPermissions() {

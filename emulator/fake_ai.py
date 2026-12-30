@@ -1,11 +1,18 @@
 """A stand-in for the online AI: it answers from a script and records everything it is sent."""
 import json
 import re
+import pathlib
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 requests = []  # every request body, as text
 rules = []     # (substring that must be on the screen, reply)
+spoken = []    # sentences asked for in the online voice
+heard = []     # formats of the recordings sent to be written out
+
+
+# Half a second of tone, as the speech service would send it.
+TONE = (pathlib.Path(__file__).parent / "tone.mp3").read_bytes()
 
 
 def reply_for(body):
@@ -21,8 +28,21 @@ def reply_for(body):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def send(self, data, kind):
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        if self.path.endswith("/audio/speech"):
+            spoken.append(json.loads(raw)["input"])
+            return self.send(TONE, "audio/mpeg")
+        if self.path.endswith("/audio/transcriptions"):
+            heard.append(json.loads(raw)["input_audio"]["format"])
+            return self.send(json.dumps({"text": "hello there"}).encode(), "application/json")
         requests.append(raw)
         body = json.loads(raw)
         answer = reply_for(body) + "\n"

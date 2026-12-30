@@ -1,5 +1,10 @@
 package com.skydive.assistant.voice
 
+import com.skydive.assistant.agent.firstSentence
+import android.net.NetworkCapabilities
+import android.net.ConnectivityManager
+import com.skydive.assistant.SkydiveApp
+import com.skydive.assistant.Names
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -105,7 +110,11 @@ class VoiceController(
             wokenByVoice = true
             stayAwake()
             sessionManager.updateState { it.copy(isConversationActive = true) }
-            if (text.isBlank()) return speak("Yes?")
+            if (text.isBlank()) {
+                showVoiceStatus("Yes? I'm listening")
+                startListeningInternal()
+                return
+            }
         }
         val answering = sessionManager.state.value.status == AgentStatus.CONFIRMING
         val stop = CommandParser.isStop(text)
@@ -165,12 +174,12 @@ class VoiceController(
                             }
 
                             override fun onDone(utteranceId: String?) {
-                                mainHandler.post { onSpeechFinished() }
+                                utteranceOver(utteranceId)
                             }
 
                             @Deprecated("Deprecated in Java")
                             override fun onError(utteranceId: String?) {
-                                mainHandler.post { onSpeechFinished() }
+                                utteranceOver(utteranceId)
                             }
                         })
                         ttsReady = true
@@ -211,6 +220,7 @@ class VoiceController(
     }
 
     fun startConversation(onFinalResult: (String) -> Unit) {
+        SkydiveApp.instance.warmUp()
         onFinalCallback = onFinalResult
         conversationActive = true
         standby = false
@@ -228,6 +238,8 @@ class VoiceController(
         rearmRunnable = null
         mainHandler.post {
             clearHeard()
+            fishVoiceOut.cancel()
+            spokenEarly = null
             runCatching { tts?.stop() }
             mainHandler.removeCallbacks(speechWatchdog)
             isSpeaking = false
@@ -313,7 +325,7 @@ class VoiceController(
                 voiceUnavailable("\"Only my voice\" is on, but Whisper or your voice print is missing. Type instead, or fix it in Settings.")
                 return@post
             }
-            if (!standby && (locked || online || (!whisperFailed && settingsRepository.settings.value.whisper && ear.ready()))) {
+            if (!standby && (locked || online || (!whisperFailed && settingsRepository.settings.value.run { whisper || fishVoice } && ear.ready()))) {
                 listenWithWhisper(online)
                 return@post
             }
@@ -518,7 +530,12 @@ class VoiceController(
     private fun useFish(): Boolean {
         val s = settingsRepository.settings.value
         return s.fishVoice && s.apiKey.isNotBlank() && s.baseUrl.toHttpUrlOrNull()?.host == "openrouter.ai" && !fish.resting() &&
-            !SkydiveAccessibilityService.handsOff && SkydiveAccessibilityService.instance?.blockedApp() == null
+            !SkydiveAccessibilityService.handsOff && SkydiveAccessibilityService.instance?.blockedApp() == null && online()
+    }
+
+    private fun online(): Boolean {
+        val network = context.getSystemService(ConnectivityManager::class.java)
+        return network.getNetworkCapabilities(network.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     }
 
     private fun voiceUnavailable(message: String) {
@@ -542,7 +559,11 @@ class VoiceController(
         showVoiceStatus(if (heard.isEmpty()) "Listening… speak naturally" else "Go on, I'm listening…")
         ear.listen(
             language,
-            onSpeech = { mainHandler.post { mainHandler.removeCallbacks(submitHeard); showVoiceStatus("Hearing you…") } },
+            onSpeech = {
+                // Connects to the AI while the words are still being spoken.
+                SkydiveApp.instance.warmUp()
+                mainHandler.post { mainHandler.removeCallbacks(submitHeard); showVoiceStatus("Hearing you…") }
+            },
             onLevel = { level -> sessionManager.updateState { it.copy(voiceAmplitude = level) } },
             onThinking = { mainHandler.post { showVoiceStatus("Working out the words…") } },
             online = if (!online) null else { samples ->
@@ -582,18 +603,8 @@ class VoiceController(
         namesLoadedAt = System.currentTimeMillis()
         Thread {
             val found = LinkedHashSet<String>()
-            runCatching {
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
-                    context.contentResolver.query(ContactsContract.Contacts.CONTENT_URI, arrayOf(ContactsContract.Contacts.DISPLAY_NAME), null, null, null)?.use { c ->
-                        while (c.moveToNext()) c.getString(0)?.let { found.add(it) }
-                    }
-                }
-            }
-            runCatching {
-                val pm = context.packageManager
-                val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                pm.queryIntentActivities(launcher, 0).forEach { found.add(it.loadLabel(pm).toString()) }
-            }
+            runCatching { found.addAll(Names.contacts(context)) }
+            runCatching { Names.apps(context).forEach { found.add(it.label) } }
             names = found.toList()
         }.start()
     }
@@ -622,24 +633,96 @@ class VoiceController(
         }
     }
 
+    val fishVoiceOut = FishVoice(context) { text, stillWanted -> speakOnPhoneAndWait(text, stillWanted) }
+    private val privateText = java.util.Collections.synchronizedList(mutableListOf<String>())
+    private var spokenEarly: String? = null
+    @Volatile private var lastUtterance = ""
+    @Volatile private var phoneWait: Pair<String, java.util.concurrent.CountDownLatch>? = null
+
+    /** Text from notifications: whatever contains it is read by the phone's own voice. */
+    fun keepOnPhone(text: String) {
+        privateText.add(text)
+        while (privateText.size > 5) privateText.removeAt(0)
+    }
+
+    /** The first sentence of a reply that is still being written. */
+    fun speakEarly(sentence: String) {
+        if (!canSpeak()) return
+        mainHandler.post {
+            say(sentence, flush = true)
+            spokenEarly = sentence
+        }
+    }
+
     fun speak(message: String) {
-        if (!ttsReady || !settingsRepository.settings.value.speakReplies || message.isBlank()) {
+        if (!canSpeak() || message.isBlank()) {
             mainHandler.post { resumeConversationIfActive() }
             return
         }
         mainHandler.post {
-            // Mute recognizer while Skynomad is speaking so it doesn't hear itself
-            stopInternal(resetStatus = false)
-            isSpeaking = true
-            mainHandler.removeCallbacks(speechWatchdog)
-            mainHandler.postDelayed(speechWatchdog, 5_000L + message.length * 120L)
-            val ok = runCatching {
-                tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "skynomad_${UUID.randomUUID()}")
-            }.getOrNull()
-            if (ok != TextToSpeech.SUCCESS) {
-                onSpeechFinished()
+            val early = spokenEarly
+            spokenEarly = null
+            if (early != null && early in message) {
+                val rest = message.replaceFirst(early, "").trim()
+                if (rest.isNotEmpty()) say(rest, flush = false)
+            } else {
+                say(message, flush = true)
             }
         }
+    }
+
+    /** The online voice works even on a phone with no voice of its own. */
+    private fun canSpeak() = settingsRepository.settings.value.let { it.speakReplies && (ttsReady || it.fishSpeak && it.apiKey.isNotBlank()) }
+
+    /** The OpenRouter key when this may be said with the online voice, otherwise null. */
+    private fun onlineKey(text: String): String? {
+        val s = settingsRepository.settings.value
+        val ours = fishVoiceOut.url != FishVoice.URL || s.baseUrl.toHttpUrlOrNull()?.host == "openrouter.ai"
+        val private = synchronized(privateText) { privateText.any { it in text } }
+        return s.apiKey.takeIf {
+            s.fishSpeak && s.apiKey.isNotBlank() && ours && !private && online() && FishVoice.maySend(text) && !SkydiveAccessibilityService.handsOff
+        }
+    }
+
+    /** Main thread only. [flush] replaces whatever is being said. */
+    private fun say(text: String, flush: Boolean) {
+        // Mute recognizer while Skynomad is speaking so it doesn't hear itself
+        stopInternal(resetStatus = false)
+        isSpeaking = true
+        mainHandler.removeCallbacks(speechWatchdog)
+        mainHandler.postDelayed(speechWatchdog, 20_000L + text.length * 120L)
+        if (flush) {
+            fishVoiceOut.cancel()
+            runCatching { tts?.stop() }
+        }
+        if (settingsRepository.settings.value.fishSpeak) {
+            // Everything goes through the one queue, the phone's voice included.
+            val first = if (text.length > 120) firstSentence(text) else null
+            val parts = if (first == null) listOf(text) else listOf(first, text.removePrefix(first).trim())
+            for (part in parts) fishVoiceOut.say(part, onlineKey(part)) { mainHandler.post { onSpeechFinished() } }
+            return
+        }
+        lastUtterance = "skynomad_${UUID.randomUUID()}"
+        val ok = runCatching {
+            tts?.speak(text, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, lastUtterance)
+        }.getOrNull()
+        if (ok != TextToSpeech.SUCCESS) onSpeechFinished()
+    }
+
+    private fun speakOnPhoneAndWait(text: String, stillWanted: () -> Boolean) {
+        val wait = "skynomad_${UUID.randomUUID()}" to java.util.concurrent.CountDownLatch(1)
+        phoneWait = wait
+        if (runCatching { tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, wait.first) }.getOrNull() != TextToSpeech.SUCCESS) return
+        val end = System.currentTimeMillis() + 5_000L + text.length * 120L
+        while (stillWanted() && System.currentTimeMillis() < end) {
+            if (wait.second.await(200, java.util.concurrent.TimeUnit.MILLISECONDS)) return
+        }
+    }
+
+    private fun utteranceOver(id: String?) {
+        val wait = phoneWait
+        if (wait != null && id == wait.first) wait.second.countDown()
+        else if (id == lastUtterance) mainHandler.post { onSpeechFinished() }
     }
 
     private companion object {

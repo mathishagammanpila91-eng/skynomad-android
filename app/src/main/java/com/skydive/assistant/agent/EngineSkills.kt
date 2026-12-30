@@ -1,5 +1,6 @@
 package com.skydive.assistant.agent
 
+import com.skydive.assistant.Names
 import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
@@ -192,11 +193,11 @@ internal suspend fun SkydiveAgentEngine.runSkill(action: AgentAction, speed: Act
 
         is AgentAction.Summarise -> {
             val text = screenText()
-            report(ask("Summarise the text the user gives you in at most four short sentences, for listening. For a chat, say who wants what and anything that needs an answer. $CONTENT_RULE", text))
+            report(ask(speakStart = true, system = "Summarise the text the user gives you in at most four short sentences, for listening. For a chat, say who wants what and anything that needs an answer. $CONTENT_RULE", text = text))
         }
         is AgentAction.Translate -> {
             val text = action.text.ifBlank { screenText(pages = 1) }
-            report(ask("Translate the text the user gives you into ${action.language}. Skip menu words, buttons and times. Answer with the translation only. $CONTENT_RULE", text))
+            report(ask(speakStart = true, system = "Translate the text the user gives you into ${action.language}. Skip menu words, buttons and times. Answer with the translation only. $CONTENT_RULE", text = text))
         }
 
         is AgentAction.CreateOffice -> createOffice(action)
@@ -305,13 +306,7 @@ private suspend fun SkydiveAgentEngine.who(name: String, question: String): Stri
 /** A name no contact has, but one sounds like it: ask once, and remember the answer. */
 private suspend fun SkydiveAgentEngine.corrected(name: String): String {
     if (isNumber(name.filterNot { it in " -()" }) || !allowed(Manifest.permission.READ_CONTACTS)) return name
-    val names = withContext(Dispatchers.IO) {
-        val out = ArrayList<String>()
-        context.contentResolver.query(CommonDataKinds.Phone.CONTENT_URI, arrayOf("display_name"), null, null, null)?.use { c ->
-            while (c.moveToNext()) c.getString(0)?.let(out::add)
-        }
-        out.distinct()
-    }
+    val names = withContext(Dispatchers.IO) { Names.contacts(context) }
     if (CommandParser.pickContact(names, name).isNotEmpty()) return name
     val key = name.lowercase().trim()
     library.data.value.heard[key]?.takeIf { it in names }?.let { return it }
@@ -330,19 +325,20 @@ private suspend fun SkydiveAgentEngine.corrected(name: String): String {
 }
 
 /** The phone's own model answers first; the online AI only when it can't. */
-private suspend fun SkydiveAgentEngine.ask(system: String, text: String): String {
+private suspend fun SkydiveAgentEngine.ask(system: String, text: String, speakStart: Boolean = false): String {
     if (localModel.available()) {
         acting("Thinking on the phone")
         localModel.ask("$system\n\n$text")?.let { return it.trim() }
     }
-    return askOnline(system, text)
+    return askOnline(system, text, speakStart)
 }
 
-private suspend fun SkydiveAgentEngine.askOnline(system: String, text: String): String {
+private suspend fun SkydiveAgentEngine.askOnline(system: String, text: String, speakStart: Boolean = false): String {
     val settings = settingsRepository.settings.value
     if (!settings.aiReady) throw fail("I need the AI for that. Add an API key in Skynomad's settings.")
     acting("Asking ${settings.modelName}")
-    return visionClient.complete(settings, system, text).getOrElse {
+    val early: ((String) -> Unit)? = if (speakStart && settings.speakReplies) ({ voiceController.speakEarly(it) }) else null
+    return visionClient.complete(settings, system, text, early).getOrElse {
         val m = it.message.orEmpty()
         throw fail(if (m.startsWith("HTTP 401") || m.startsWith("HTTP 403")) "The AI service rejected the API key. Check it in Skynomad's settings." else "The AI didn't answer. Please try again.")
     }.trim().ifBlank { throw fail("The AI gave an empty answer. Please try again.") }
@@ -636,6 +632,7 @@ private fun SkydiveAgentEngine.readNotifications() {
     val items = reader().items()
     if (items.isEmpty()) return report("You have no new notifications.")
     val said = items.take(6).joinToString(" ") { sentence("${it.app}: ${listOf(it.title, it.text.take(200)).filter { t -> t.isNotBlank() }.joinToString(", ")}") }
+    voiceController.keepOnPhone(said)
     report("${count(items.size, "notification")}. $said")
 }
 

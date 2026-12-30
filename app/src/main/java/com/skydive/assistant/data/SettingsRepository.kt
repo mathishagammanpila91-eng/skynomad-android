@@ -46,7 +46,8 @@ class SettingsRepository(context: Context) {
             turbo = prefs.getBoolean("turbo", false),
             strength = prefs.getString("strength", "AUTO") ?: "AUTO",
             whisper = prefs.getBoolean("whisper", false),
-            fishVoice = prefs.getBoolean("fish_voice", false),
+            fishVoice = prefs.getBoolean("fish_voice", true),
+            fishSpeak = prefs.getBoolean("fish_speak", true),
             fingerprintSend = prefs.getBoolean("fingerprint_send", false),
             teachOnce = prefs.getBoolean("teach_once", false),
             voiceLock = prefs.getBoolean("voice_lock", false)
@@ -80,6 +81,7 @@ class SettingsRepository(context: Context) {
             .putString("strength", next.strength)
             .putBoolean("whisper", next.whisper)
             .putBoolean("fish_voice", next.fishVoice)
+            .putBoolean("fish_speak", next.fishSpeak)
             .putBoolean("fingerprint_send", next.fingerprintSend)
             .putBoolean("teach_once", next.teachOnce)
             .putBoolean("voice_lock", next.voiceLock)

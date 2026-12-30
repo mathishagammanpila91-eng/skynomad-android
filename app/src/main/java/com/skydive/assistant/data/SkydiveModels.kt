@@ -149,7 +149,8 @@ data class SkydiveSettings(
     val turbo: Boolean = false, // skip the cursor glide
     val strength: String = "AUTO", // a Strength name
     val whisper: Boolean = false, // listen with Whisper once its model is downloaded
-    val fishVoice: Boolean = false,
+    val fishVoice: Boolean = true,
+    val fishSpeak: Boolean = true, // reply with Fish Audio's free voice through OpenRouter
     /** Fingerprint or screen lock before Skynomad sends a message or places a call. */
     val fingerprintSend: Boolean = false,
     val teachOnce: Boolean = false,

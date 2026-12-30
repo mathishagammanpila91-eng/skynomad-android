@@ -212,11 +212,17 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsCard("Online voice (Fish Audio, free)", "Sends what you say to Fish Audio through your OpenRouter key.") {
+            SettingsCard("Online voice (Fish Audio, free)", "Uses your OpenRouter key for both.") {
                 ToggleRow("Listen with Fish Audio", settings.fishVoice) { v -> onUpdate { it.copy(fishVoice = v) } }
+                ToggleRow("Speak with Fish Audio", settings.fishSpeak) { v -> onUpdate { it.copy(fishSpeak = v) } }
+                Text(
+                    "Speaking sends Skynomad's replies to Fish Audio. Notification read-outs and anything with long numbers use the phone's voice.",
+                    color = SkydiveMuted,
+                    fontSize = 12.sp
+                )
                 Text(
                     if (!settings.onOpenRouter) "Needs OpenRouter as your AI provider, with its key."
-                    else "Your voice leaves the phone. If it is offline or out of free requests, Skynomad uses Whisper or the phone's own recognition. " +
+                    else "Your voice leaves the phone. Listening order: Fish Audio, then Whisper (if downloaded), then the phone's own. " +
                         "Not used for \"Hey Skynomad\", sign-ins, payments or blocked apps.",
                     color = SkydiveMuted,
                     fontSize = 12.sp

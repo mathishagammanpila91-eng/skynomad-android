@@ -64,6 +64,19 @@ fun SavedScreen(library: LibraryData, onUpdate: ((LibraryData) -> LibraryData) -
             }
         }
         item {
+            SettingsCard("Shortcut answers", "Commands that only ever opened one thing, now done without the AI") {
+                library.quick.forEach { (phrase, what) -> Entry(phrase, "Opens " + what.substringAfter(':')) { onUpdate { it.copy(quick = it.quick - phrase) } } }
+                Empty(library.quick.isEmpty())
+            }
+        }
+        item {
+            SettingsCard("Slow or failed", "Commands worth telling me about") {
+                val troubled = library.history.filter { it.troubled }.take(15)
+                troubled.forEach { item -> Entry(item.command, "${item.seconds}s · ${item.result}") { onUpdate { it.copy(history = it.history - item) } } }
+                Empty(troubled.isEmpty())
+            }
+        }
+        item {
             SettingsCard("Nicknames", "\"My boss is Nimal Perera\"") {
                 library.nicknames.forEach { (nick, name) -> Entry(nick, name) { onUpdate { it.copy(nicknames = it.nicknames - nick) } } }
                 Empty(library.nicknames.isEmpty())

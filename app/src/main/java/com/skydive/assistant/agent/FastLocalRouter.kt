@@ -1,5 +1,6 @@
 package com.skydive.assistant.agent
 
+import com.skydive.assistant.Names
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -551,32 +552,26 @@ class FastLocalRouter(private val context: Context) {
         val q = query.lowercase().trim()
         if (q == "settings") return Intent(Settings.ACTION_SETTINGS)
 
-        val pm = context.packageManager
-        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        @Suppress("DEPRECATION")
-        val apps = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+        val apps = Names.apps(context)
         val match = apps.firstOrNull {
-            it.loadLabel(pm).toString().lowercase() == q
+            it.label.lowercase() == q
         } ?: apps.firstOrNull {
-            it.loadLabel(pm).toString().lowercase().replace(" ", "") == q.replace(" ", "")
+            it.label.lowercase().replace(" ", "") == q.replace(" ", "")
         } ?: apps.firstOrNull {
-            it.loadLabel(pm).toString().lowercase().contains(q)
+            it.label.lowercase().contains(q)
         } ?: return null
-        return pm.getLaunchIntentForPackage(match.activityInfo.packageName)
+        return context.packageManager.getLaunchIntentForPackage(match.packageName)
     }
 
     fun resolveAppDisplayName(query: String): String {
         val q = query.lowercase().trim()
-        val pm = context.packageManager
-        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        @Suppress("DEPRECATION")
-        val apps = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+        val apps = Names.apps(context)
         val match = apps.firstOrNull {
-            it.loadLabel(pm).toString().lowercase() == q
+            it.label.lowercase() == q
         } ?: apps.firstOrNull {
-            it.loadLabel(pm).toString().lowercase().contains(q)
+            it.label.lowercase().contains(q)
         }
-        return match?.loadLabel(pm)?.toString() ?: query
+        return match?.label ?: query
     }
 
     private fun hasMatchingApp(query: String): Boolean = resolveLaunchIntent(query) != null

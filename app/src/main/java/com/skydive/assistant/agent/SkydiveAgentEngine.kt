@@ -93,9 +93,11 @@ class SkydiveAgentEngine(
     private var edited: String? = null
 
     private var lastPromptAt = 0L
+    private var lastHeard = "" to 0L
 
     /** The command being run, until its result is in the history. */
     private var unrecorded: String? = null
+    private var unrecordedSince = 0L
     private val deviceControls = DeviceControls(context)
     internal val outcomes = ArrayList<String>()
     private var waitedForUserMs = 0L
@@ -155,6 +157,10 @@ class SkydiveAgentEngine(
             voiceController.speak("Stopped.")
             return
         }
+        // A double tap or an echo: the same command again while it is still running.
+        val now = System.currentTimeMillis()
+        if (questionGate == null && activeJob?.isActive == true && clean.equals(lastHeard.first, ignoreCase = true) && now - lastHeard.second < 3_000L) return
+        lastHeard = clean to now
         if (answerQuickly(clean) || repeatNudge(clean)) return
         questionGate?.let {
             sessionManager.log("user", clean)
@@ -315,6 +321,7 @@ class SkydiveAgentEngine(
         // Only the user's words decide this. A correction or "continue" keeps what was already allowed.
         scope = if (sameTask) scope + scopeFor(goal, "") else scopeFor(goal, frontApp())
         unrecorded = goal.substringBefore('\n')
+        unrecordedSince = System.currentTimeMillis()
         sessionManager.updateState {
             it.copy(
                 activeTask = goal,
@@ -531,6 +538,21 @@ class SkydiveAgentEngine(
         var struggling = false
         var fullList = false
         var zoom: Pair<Float, Float>? = null
+        // Asked this before, and the answer was to open one app: no need to ask the AI again.
+        val phrase = goal.lowercase().trim(' ', '.', '!', '?')
+        val learnable = phrase.split(' ').size <= 8 && !Regex("\\b(it|that|this|them|there|again)\\b").containsMatchIn(phrase)
+        library.data.value.quick[phrase]?.takeIf { learnable }?.let { saved ->
+            val (kind, what) = saved.split(':', limit = 2)
+            val action = if (kind == "app") AgentAction.OpenApp(what) else AgentAction.OpenSettings(what)
+            try {
+                if (!perform(action, emptyList(), null)) return finishTask("Cancelled.")
+                return finishTask("Opened $what.")
+            } catch (e: StepFailed) {
+                library.update { it.copy(quick = it.quick - phrase) }
+            }
+        }
+        var actionsDone = 0
+        var onlyOpened: String? = null
         for (step in 1..MAX_STEPS) {
             if (System.currentTimeMillis() - startedAt - waitedForUserMs > MAX_TASK_MS) {
                 return finishTask("I ran out of time before finishing. Say \"continue\" to keep going.", unfinished = goal)
@@ -571,6 +593,12 @@ class SkydiveAgentEngine(
                                         if (!perform(line.action, nodes, confirm)) throw Declined()
                                         confirm = null
                                         done.add(line.action)
+                                        actionsDone++
+                                        onlyOpened = when (val a = line.action) {
+                                            is AgentAction.OpenApp -> "app:${a.query}"
+                                            is AgentAction.OpenSettings -> "settings:${a.section}"
+                                            else -> null
+                                        }
                                     }
                                     is LineCommands.Line.Confirm -> confirm = line.reason
                                     is LineCommands.Line.Done -> summary = line.summary
@@ -594,7 +622,7 @@ class SkydiveAgentEngine(
                     } catch (e: Exception) {
                         val msg = e.message.orEmpty()
                         // Once a line has run, asking again could do it twice.
-                        if (lines > 0 || ++attempt >= 4 || !CommandParser.isRetryable(msg)) {
+                        if (lines > 0 || ++attempt >= 3 || System.currentTimeMillis() - started > 60_000L || !CommandParser.isRetryable(msg)) {
                             sessionManager.log("agent", msg)
                             return finishTask(aiError(msg), unfinished = goal)
                         }
@@ -612,6 +640,8 @@ class SkydiveAgentEngine(
             }
 
             summary?.let {
+                val opened = onlyOpened
+                if (learnable && actionsDone == 1 && opened != null) library.update { d -> d.copy(quick = d.quick + (phrase to opened)) }
                 voiceController.speak(it)
                 return finishIdle(it)
             }
@@ -1414,7 +1444,7 @@ class SkydiveAgentEngine(
         val keepReply = summary.isNotBlank() && summary != "Ready"
         unrecorded?.let {
             unrecorded = null
-            if (settingsRepository.settings.value.keepLocalTranscript) library.addHistory(it, if (keepReply) summary.take(300) else "Stopped.")
+            if (settingsRepository.settings.value.keepLocalTranscript) library.addHistory(it, if (keepReply) summary.take(300) else "Stopped.", ((System.currentTimeMillis() - unrecordedSince) / 1000).toInt())
         }
         sessionManager.updateState {
             it.copy(

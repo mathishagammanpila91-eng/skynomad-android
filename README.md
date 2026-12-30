@@ -17,6 +17,7 @@ A voice assistant that uses your phone for you. Say what you want, and Skynomad 
 
 Optional, each off until you switch it on in Settings:
 
+- **Faster.** Common commands stay on the phone, repeat "open this app" commands skip the AI, and recordings are trimmed and compressed before upload.
 - **Misheard names** are matched to your contacts and checked with you ("Did you mean Radhika?"), then remembered. You can delete any under Saved.
 - **Fingerprint before sending.** Your fingerprint or screen lock before a message is sent or a call placed by Skynomad. Unlabelled icon buttons may not be recognised.
 - **Teach me once.** Say "watch me work mode", press the buttons, then "done teaching". "Work mode" repeats them. Button presses only: no typing or scrolling.
@@ -32,7 +33,7 @@ Optional, each off until you switch it on in Settings:
 - **More buttons ask first**, including Pay, Buy, Confirm, Place order, Book, Subscribe, Post, Remove, Clear all data, Log out and Call.
 - **No false "Done"**: if the phone rejects a tap, Skynomad says so.
 - **API key encrypted** with Android Keystore. An existing key is moved across for you. Unencrypted `http` works only for an AI on your own phone or home network.
-- **Online voice (optional, off until you switch it on)**: Fish Audio's free speech-to-text model through your OpenRouter key. Your voice leaves the phone. It isn't used for the wake word, sign-ins, payments or blocked apps, and falls back to on-phone recognition. OpenRouter limits free models to 50 requests a day (1,000 once you've bought $10 of credit).
+- **Online voice (on by default, can be switched off)**: Fish Audio's free models through your OpenRouter key, for listening and speaking. Your voice and Skynomad's replies leave the phone. It isn't used for the wake word, sign-ins, payments or blocked apps; notification read-outs and long numbers are always spoken by the phone. OpenRouter limits free models to 50 requests a day (1,000 once you've bought $10 of credit), and speaking and listening both count.
 - **Progress chip** with a Stop button while a task runs (a live chip on phones that support it, otherwise an ordinary notification).
 
 These are rules in the app's code, not instructions to the AI. They have limits: a bank's *website* in a browser isn't recognised as a bank app, icon-only buttons have no words to check, and pictures you already saved are ordinary pictures.

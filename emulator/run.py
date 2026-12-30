@@ -12,6 +12,7 @@ import fake_ai
 APP = "com.skydive.assistant"
 PKG = {k: "com.skynomad.test." + k for k in ("demobank", "shop", "login", "chat", "mail")}
 KEY = "sk-test-emulator-123"
+AI = "http://10.0.2.2:8765"
 
 
 def adb(*args, check=True):
@@ -348,6 +349,39 @@ def test_everyday_questions_do_not_need_the_ai():
     assert not fake_ai.requests, "the AI was asked"
 
 
+def test_online_voice_speaks_saves_and_listens():
+    reset()
+    fake_ai.spoken.clear()
+    base = AI + "/v1"
+    bridge("speak_online", base + "/audio/speech")
+    try:
+        bridge("prompt", "what are my reminders")
+        wait(lambda s: s["spoken"] == "fish", "the reply in the online voice")
+        assert fake_ai.spoken == ["You have no reminders."], fake_ai.spoken
+        time.sleep(3)
+        bridge("prompt", "what are my reminders")
+        wait(lambda s: s["spoken"] == "saved", "the saved copy")
+        assert len(fake_ai.spoken) == 1, fake_ai.spoken
+        bridge("listencheck", base + "/audio/transcriptions")
+        wait(lambda s: any("heard=hello there as=aac" in line for line in s["log"]), "the compressed upload")
+        assert fake_ai.heard[-1] == "aac"
+    finally:
+        bridge("quiet")
+
+
+def test_a_repeated_command_skips_the_ai():
+    command = "time for Acme Shop"
+    reset([(f"Goal: {command}", "open Acme Shop\ndone Opened it.")])
+    bridge("rule", PKG["shop"] + " ALLOW")
+    bridge("prompt", command)
+    wait(lambda s: s["front"] == PKG["shop"] and s["status"] == "IDLE", "the shop the first time")
+    time.sleep(3)
+    reset()
+    bridge("prompt", command)
+    wait(lambda s: s["front"] == PKG["shop"] and "Opened Acme Shop" in s["reply"], "the shop again")
+    assert not fake_ai.requests, "the AI was asked again"
+
+
 def main():
     fake_ai.start()
     for apk in sys.argv[3:]:
@@ -357,7 +391,8 @@ def main():
              test_message_on_screen_cannot_add_an_app, test_login_is_handed_over_and_continue_works,
              test_risky_buttons_ask_first, test_checkout_pay_is_the_users, test_stop_from_notification,
              test_sending_needs_a_fingerprint, test_teach_once_repeats_the_presses, test_voice_model_loads_on_the_phone,
-             test_misheard_name_is_asked_once_and_remembered, test_everyday_questions_do_not_need_the_ai]
+             test_misheard_name_is_asked_once_and_remembered, test_everyday_questions_do_not_need_the_ai,
+             test_online_voice_speaks_saves_and_listens, test_a_repeated_command_skips_the_ai]
     failed = []
     for index, test in enumerate(tests):
         try:

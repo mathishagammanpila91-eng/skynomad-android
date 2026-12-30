@@ -37,9 +37,13 @@ class SkydiveApp : Application() {
     lateinit var agentEngine: SkydiveAgentEngine
         private set
 
+    /** Opens the connection to the AI ahead of the first command. */
+    fun warmUp() = agentEngine.visionClient.warm(settingsRepository.settings.value)
+
     override fun onCreate() {
         super.onCreate()
         instance = this
+        Names.load(this)
         settingsRepository = SettingsRepository(this)
         sessionManager = SessionManager()
         library = Library(this)

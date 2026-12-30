@@ -45,6 +45,17 @@ class TestBridge : BroadcastReceiver() {
                     if (name == "fingerprint") it.copy(fingerprintSend = on) else it.copy(teachOnce = on)
                 }
             }
+            "speak_online" -> {
+                app.voiceController.fishVoiceOut.url = arg
+                app.settingsRepository.update { it.copy(speakReplies = true, fishSpeak = true) }
+            }
+            "quiet" -> app.settingsRepository.update { it.copy(speakReplies = false) }
+            "listencheck" -> Thread {
+                val ear = com.skydive.assistant.voice.FishEar(arg)
+                val tone = FloatArray(16_000) { (kotlin.math.sin(it * 0.17) * 0.4).toFloat() }
+                val words = ear.transcribe(tone, "test-key")
+                app.sessionManager.log("test", "heard=$words as=${ear.sentAs}")
+            }.start()
             "voicecheck" -> Thread { voiceCheck(context) }.start()
         }
         val state = app.sessionManager.state.value
@@ -52,6 +63,7 @@ class TestBridge : BroadcastReceiver() {
         val note = task()
         val json = JSONObject()
             .put("status", state.status.name)
+            .put("spoken", app.voiceController.fishVoiceOut.last)
             .put("detail", state.statusDetail)
             .put("reply", state.latestReply)
             .put("prompt", state.pendingSafetyPrompt?.let { "${it.title} | ${it.reason} | ${it.actionSummary}" }.orEmpty())
