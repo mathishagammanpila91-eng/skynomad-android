@@ -1,5 +1,7 @@
 package com.skydive.assistant.agent
 
+import kotlinx.coroutines.runBlocking
+import com.skydive.assistant.IdleRelease
 import android.content.Context
 import android.net.Uri
 import com.google.ai.edge.litertlm.Backend
@@ -16,6 +18,7 @@ class LocalModel(private val context: Context) {
     private val file = File(context.filesDir, "local-model.litertlm")
     private val lock = Mutex()
     private var engine: Engine? = null
+    private val idle = IdleRelease { runBlocking { lock.withLock { close() } } }
 
     fun available(): Boolean = file.exists()
 
@@ -28,7 +31,7 @@ class LocalModel(private val context: Context) {
             runCatching {
                 val loaded = engine ?: Engine(EngineConfig(modelPath = file.path, backend = Backend.CPU(), cacheDir = context.cacheDir.path))
                     .also { it.initialize(); engine = it }
-                loaded.createConversation().use { it.sendMessage(prompt).toString() }
+                loaded.createConversation().use { it.sendMessage(prompt).toString() }.also { idle.used() }
             }.getOrNull()?.takeIf { it.isNotBlank() }
         }
     }

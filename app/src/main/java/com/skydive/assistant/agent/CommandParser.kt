@@ -238,7 +238,12 @@ object CommandParser {
     private val dimmer = rx("""(?:make\s+)?(?:the\s+|my\s+)?screen\s+(?:dimmer|darker)""")
 
     /** Spellings that sound alike get the same key: "Radika" and "Radhika", "Dinesh" and "Dhinesh". */
-    fun soundKey(s: String): String {
+    fun soundKey(s: String): String = soundKeys.getOrPut(s) { makeSoundKey(s) }
+
+    /** Worked out once per name, not on every search. */
+    private val soundKeys = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun makeSoundKey(s: String): String {
         var k = bare(s).replace("ph", "f").replace("ee", "i").replace("oo", "u").replace("ou", "u").replace("ck", "k")
         k = k.replace(Regex("(?<=[bcdgkpst])h"), "").replace('c', 'k').replace('q', 'k').replace('w', 'v').replace('z', 's').replace('y', 'i')
         return k.replace(Regex("(.)\\1+"), "$1").replace(" ", "")

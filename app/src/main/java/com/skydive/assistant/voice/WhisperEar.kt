@@ -1,5 +1,6 @@
 package com.skydive.assistant.voice
 
+import com.skydive.assistant.IdleRelease
 import com.skydive.assistant.agent.CommandParser
 import android.annotation.SuppressLint
 import android.content.Context
@@ -29,6 +30,7 @@ class WhisperEar(context: Context) {
     )
     private var recognizer: OfflineRecognizer? = null
     private var recognizerLanguage = ""
+    private val idle = IdleRelease { synchronized(this) { recognizer?.release(); recognizer = null } }
 
     /** Raised by [stop]: a listener from an earlier turn then drops out without answering. */
     @Volatile private var turn = 0
@@ -164,6 +166,7 @@ class WhisperEar(context: Context) {
     }
 
     private fun transcribe(samples: FloatArray, language: String): String = synchronized(this) {
+        idle.used()
         if (recognizer == null || recognizerLanguage != language) {
             recognizer?.release()
             recognizer = null

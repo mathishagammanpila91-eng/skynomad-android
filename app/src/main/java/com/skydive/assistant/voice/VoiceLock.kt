@@ -1,5 +1,6 @@
 package com.skydive.assistant.voice
 
+import com.skydive.assistant.IdleRelease
 import android.content.Context
 import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor
 import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig
@@ -19,6 +20,7 @@ class VoiceLock(context: Context) {
     // Never backed up or copied to another phone.
     private val print = File(context.noBackupFilesDir, "voiceprint")
     private var extractor: SpeakerEmbeddingExtractor? = null
+    private val idle = IdleRelease { synchronized(this) { extractor?.release(); extractor = null } }
 
     fun downloaded() = model.length() == SIZE
     fun enrolled() = print.exists()
@@ -56,6 +58,7 @@ class VoiceLock(context: Context) {
     @Synchronized
     private fun embed(samples: FloatArray): FloatArray? {
         if (!downloaded() || samples.size < MIN_SAMPLES) return null
+        idle.used()
         val engine = extractor ?: SpeakerEmbeddingExtractor(config = SpeakerEmbeddingExtractorConfig(model.path, 2, false, "cpu")).also { extractor = it }
         val stream = engine.createStream()
         return try {
