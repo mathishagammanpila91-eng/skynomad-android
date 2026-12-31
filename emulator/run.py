@@ -352,6 +352,8 @@ def test_listening_models_run_on_the_phone():
 
 def test_voice_button_starts_listening():
     reset()
+    # Without the microphone, the button only opens the app to ask for it.
+    shell(f"pm grant {APP} android.permission.RECORD_AUDIO")
     shell(f"am start -a android.intent.action.VOICE_COMMAND -p {APP}")
     # Without a speech service the emulator says so instead of listening.
     state = wait(lambda s: s["talking"] or "oice" in s["reply"], "the microphone to open")
