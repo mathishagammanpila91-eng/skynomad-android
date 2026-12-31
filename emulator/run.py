@@ -339,6 +339,26 @@ def test_built_in_voice_speaks_on_the_phone():
     assert result.startswith("made=true loud=true"), result or "no result: the app may have crashed"
 
 
+def test_listening_models_run_on_the_phone():
+    bridge("modelcheck")
+    deadline = time.time() + 180
+    result = ""
+    while time.time() < deadline and not result:
+        time.sleep(3)
+        result = shell(f"run-as {APP} cat files/model_result.txt", check=False).strip()
+    print("    ", result)
+    assert result.startswith("falsewake=false words=true"), result or "no result: the app may have crashed"
+
+
+def test_voice_button_starts_listening():
+    reset()
+    shell(f"am start -a android.intent.action.VOICE_COMMAND -p {APP}")
+    # Without a speech service the emulator says so instead of listening.
+    state = wait(lambda s: s["talking"] or "oice" in s["reply"], "the microphone to open")
+    print("    ", "listening" if state["talking"] else state["reply"])
+    bridge("hush")
+
+
 def add_contact(name, number):
     shell("content insert --uri content://com.android.contacts/raw_contacts --bind account_type:n: --bind account_name:n:")
     ids = re.findall(r"_id=(\d+)", shell("content query --uri content://com.android.contacts/raw_contacts --projection _id"))
@@ -444,6 +464,7 @@ def main():
              test_blocked_app_is_never_opened_read_or_captured, test_blocked_app_opening_halfway_stops_the_task,
              test_message_on_screen_cannot_add_an_app, test_login_is_handed_over_and_continue_works,
              test_risky_buttons_ask_first, test_checkout_pay_is_the_users, test_stop_from_notification,
+             test_listening_models_run_on_the_phone, test_voice_button_starts_listening,
              test_sending_needs_a_fingerprint, test_teach_once_repeats_the_presses, test_voice_model_loads_on_the_phone, test_noise_cancelling_runs_on_the_phone, test_built_in_voice_speaks_on_the_phone,
              test_misheard_name_is_asked_once_and_remembered, test_everyday_questions_do_not_need_the_ai,
              test_online_voice_speaks_saves_and_listens, test_a_second_voice_takes_over, test_a_repeated_command_skips_the_ai,

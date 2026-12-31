@@ -1,5 +1,10 @@
 package com.skydive.assistant.ui
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.OutlinedTextField
 import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -46,9 +51,12 @@ fun SavedScreen(library: LibraryData, onUpdate: ((LibraryData) -> LibraryData) -
             }
         }
         item {
-            SettingsCard("Shortcuts", "\"When I say work mode, turn on do not disturb and open Slack\"") {
+            SettingsCard("Routines", "\"When I say work mode, turn on do not disturb and open Slack\"") {
                 library.shortcuts.forEach { (name, steps) -> Entry(name, steps) { onUpdate { it.copy(shortcuts = it.shortcuts - name) } } }
                 Empty(library.shortcuts.isEmpty())
+                NewRoutine(hasMorning = "good morning" in library.shortcuts) { phrase, steps ->
+                    onUpdate { it.copy(shortcuts = it.shortcuts + (phrase to steps)) }
+                }
             }
         }
         item {
@@ -90,6 +98,27 @@ fun SavedScreen(library: LibraryData, onUpdate: ((LibraryData) -> LibraryData) -
             }
         }
     }
+}
+
+/** One phrase that does several things, typed instead of spoken. */
+@Composable
+private fun NewRoutine(hasMorning: Boolean, onAdd: (String, String) -> Unit) {
+    var phrase by remember { mutableStateOf("") }
+    var steps by remember { mutableStateOf("") }
+    OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth(), label = { Text("When I say") }, singleLine = true)
+    OutlinedTextField(steps, { steps = it }, Modifier.fillMaxWidth(), label = { Text("Do this, joined with \"and\"") })
+    TextButton(
+        enabled = phrase.isNotBlank() && steps.isNotBlank(),
+        onClick = {
+            onAdd(phrase.lowercase().trim(' ', '.', '!', '?'), steps.trim())
+            phrase = ""
+            steps = ""
+        }
+    ) { Text("Add routine", color = SkydiveCyan) }
+    if (!hasMorning) TextButton(onClick = {
+        phrase = "good morning"
+        steps = "tell me the battery level and read my reminders and read my notifications"
+    }) { Text("Fill in a \"good morning\" example", color = SkydiveCyan) }
 }
 
 @Composable

@@ -60,6 +60,10 @@ class SettingsRepository(context: Context) {
             fishSpeak = prefs.getBoolean("fish_speak", true),
             fingerprintSend = prefs.getBoolean("fingerprint_send", false),
             teachOnce = prefs.getBoolean("teach_once", false),
+            builtInWake = prefs.getBoolean("built_in_wake", false),
+            interrupt = prefs.getBoolean("interrupt", true),
+            liveWords = prefs.getBoolean("live_words", true),
+            announce = prefs.getBoolean("announce", false),
             voiceLock = prefs.getBoolean("voice_lock", false)
         )
     }
@@ -94,6 +98,10 @@ class SettingsRepository(context: Context) {
             .putBoolean("fish_speak", next.fishSpeak)
             .putBoolean("fingerprint_send", next.fingerprintSend)
             .putBoolean("teach_once", next.teachOnce)
+            .putBoolean("built_in_wake", next.builtInWake)
+            .putBoolean("interrupt", next.interrupt)
+            .putBoolean("live_words", next.liveWords)
+            .putBoolean("announce", next.announce)
             .putBoolean("voice_lock", next.voiceLock)
             .putBoolean("groq", next.groq)
             .putString("azure_region", next.azureRegion)

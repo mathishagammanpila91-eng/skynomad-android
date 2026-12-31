@@ -1,5 +1,6 @@
 package com.skydive.assistant.agent
 
+import com.skydive.assistant.Speed
 import com.skydive.assistant.Names
 import com.skydive.assistant.voice.HeardWords
 import com.skydive.assistant.Usage
@@ -105,6 +106,7 @@ class SkydiveAgentEngine(
     internal val outcomes = ArrayList<String>()
     private var waitedForUserMs = 0L
     internal val stepHistory = ArrayList<String>()
+    internal val follow = FollowUp()
 
     init {
         SkydiveAccessibilityService.instance?.onUserTakeoverDetected = { handleUserTakeover() }
@@ -219,15 +221,30 @@ class SkydiveAgentEngine(
             sessionManager.log("user", clean)
         }
         var goal = continued ?: localRouter.stripPolitePrefixes(clean).ifBlank { clean }
+        follow.resolve(goal)?.let { goal = it }
         lastPromptAt = System.currentTimeMillis()
         if (CommandParser.parse(goal) == AgentAction.RepeatLast) {
             goal = library.data.value.lastCommand.ifBlank { return finishTask("There is nothing to repeat yet.") }
         }
         library.update { it.copy(lastCommand = goal) }
+        follow.note(goal)
         // A shortcut's steps are used as they are, so one shortcut can't loop into another.
         val routine = if (settingsRepository.settings.value.teachOnce) library.routine(goal) else null
         if (routine != null) return startTask(goal, keepHistory = false) { runRoutine(routine.first, routine.second) }
         startTask(library.shortcut(goal) ?: goal, keepHistory = false)
+    }
+
+    /**
+     * A message has just arrived and the user asked to hear them. Said only when nothing else is
+     * going on, in the phone's own voice, and never over a sign-in or a "Don't allow" app.
+     */
+    fun announce(title: String, app: String, text: String) {
+        if (activeJob?.isActive == true || safetyGate != null || questionGate != null || waitingHandOver) return
+        if (SkydiveAccessibilityService.instance?.blockedApp() != null || voiceController.musicPlaying()) return
+        follow.heardFrom(title)
+        val said = "$title on $app says: ${text.take(200)}"
+        voiceController.keepOnPhone(said)
+        voiceController.speak(said)
     }
 
     /** "Is it done?" and "is this risky?" are answered here, without any model. */
@@ -346,6 +363,7 @@ class SkydiveAgentEngine(
         scope = if (sameTask) scope + scopeFor(goal, "") else scopeFor(goal, frontApp())
         unrecorded = goal.substringBefore('\n')
         unrecordedSince = System.currentTimeMillis()
+        waitedForUserMs = 0L
         sessionManager.updateState {
             it.copy(
                 activeTask = goal,
@@ -598,10 +616,14 @@ class SkydiveAgentEngine(
                 it.copy(status = AgentStatus.THINKING, statusDetail = "Step $step · ${model.modelName}")
             }
             // The screen's text is far cheaper than a picture, which goes only when the text isn't enough.
-            val needsPicture = look || zoom != null || struggling || idleTurns > 0 || VISUAL_GOAL.containsMatchIn(goal) ||
+            // The first look includes the picture, so the first tap lands on the right button.
+            val needsPicture = step == 1 || look || zoom != null || struggling || idleTurns > 0 || VISUAL_GOAL.containsMatchIn(goal) ||
                 nodes.count { (it.clickable || it.editable) && it.label.isNotBlank() } < 6
             look = false
-            val image = if (visible && needsPicture && settings.useVisionWhenAvailable) screenCaptureManager.captureJpegBase64(zoom = zoom) else null
+            val image = if (visible && needsPicture && settings.useVisionWhenAvailable) screenCaptureManager.captureJpegBase64(
+                zoom = zoom,
+                marks = if (zoom != null) emptyList() else nodes.filter { it.clickable || it.editable || it.checkable }.map { it.id to it.bounds }
+            ) else null
             // Looked at once more: the app in front may have changed while the picture was taken.
             a11y?.blockedApp()?.let { throw Halt(blockedMessage(it)) }
             zoom = null
@@ -620,11 +642,15 @@ class SkydiveAgentEngine(
                 while (true) {
                     try {
                         val elements = if (visible) elementList(nodes, fullList) else "(hidden: this app is not part of the task)"
-                        visionClient.planLines(model, goal, elements, image, stepHistory, a11y?.getActivePackageName().orEmpty())
+                        visionClient.planLines(model, goal, elements, image, follow.earlier(goal) + stepHistory, a11y?.getActivePackageName().orEmpty())
                             .collect { raw ->
                                 if (summary != null || more) return@collect
                                 val line = LineCommands.parse(raw, screen) ?: return@collect
-                                if (lines++ == 0) sessionManager.recordLatency((System.currentTimeMillis() - started).coerceAtLeast(1L))
+                                if (lines++ == 0) {
+                                    val waited = (System.currentTimeMillis() - started).coerceAtLeast(1L)
+                                    sessionManager.recordLatency(waited)
+                                    Speed.thought(waited)
+                                }
                                 when (line) {
                                     is LineCommands.Line.Act -> {
                                         // Planned ahead by number or position, but the screen has moved on: look again first.
@@ -1493,6 +1519,7 @@ class SkydiveAgentEngine(
         unrecorded?.let {
             unrecorded = null
             Usage.finish(it)
+            Speed.finish(it, System.currentTimeMillis() - unrecordedSince - waitedForUserMs)
             if (settingsRepository.settings.value.keepLocalTranscript) library.addHistory(it, if (keepReply) summary.take(300) else "Stopped.", ((System.currentTimeMillis() - unrecordedSince) / 1000).toInt())
         }
         sessionManager.updateState {

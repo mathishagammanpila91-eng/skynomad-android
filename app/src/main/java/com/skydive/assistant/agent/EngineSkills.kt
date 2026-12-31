@@ -78,6 +78,7 @@ internal suspend fun SkydiveAgentEngine.runSkill(action: AgentAction, speed: Act
         is AgentAction.Sms -> return sms(action)
         is AgentAction.Email -> return email(action, speed)
         is AgentAction.ReadNotifications -> readNotifications()
+        is AgentAction.ReadFrom -> readFrom(action.from)
         is AgentAction.ReplyNotification -> return reply(action)
 
         is AgentAction.SetAlarm -> setAlarm(action.at)
@@ -295,12 +296,25 @@ private suspend fun SkydiveAgentEngine.who(name: String, question: String): Stri
     if (name.isBlank()) return who(clean(askUser(question)).ifBlank { throw fail("I still don't know who you mean.") }, question)
     val nick = name.lowercase().removePrefix("my ").trim()
     library.data.value.nicknames[nick]?.let { return it }
-    if (!name.startsWith("my ", ignoreCase = true)) return corrected(name)
+    if (!name.startsWith("my ", ignoreCase = true) && familyWords(nick).isEmpty()) return corrected(name)
+    if (familyWords(nick).isNotEmpty()) familyContact(name, nick)?.let { return it }
     val contact = clean(askUser("Who is your $nick? Say the contact's name."))
     if (contact.isBlank()) throw fail("I still don't know who your $nick is.")
     library.update { it.copy(nicknames = it.nicknames + (nick to contact)) }
     sessionManager.log("agent", "Remembered: $nick is $contact.")
     return contact
+}
+
+/** "Mom" may be saved as "Amma". Asked before it is assumed, and remembered. Null = ask who it is. */
+private suspend fun SkydiveAgentEngine.familyContact(name: String, nick: String): String? {
+    if (!allowed(Manifest.permission.READ_CONTACTS)) return name
+    val names = withContext(Dispatchers.IO) { Names.contacts(context) }
+    if (CommandParser.pickContact(names, nick).isNotEmpty()) return nick
+    val other = familyWords(nick).flatMap { CommandParser.pickContact(names, it) }.distinct().singleOrNull() ?: return null
+    if (CommandParser.yesNo(askUser("Is your $nick saved as $other?").trim(' ', '.', '!')) != true) return null
+    library.update { it.copy(nicknames = it.nicknames + (nick to other)) }
+    sessionManager.log("agent", "Remembered: $nick is $other.")
+    return other
 }
 
 /** A name no contact has, but one sounds like it: ask once, and remember the answer. */
@@ -633,14 +647,31 @@ private fun SkydiveAgentEngine.readNotifications() {
     if (items.isEmpty()) return report("You have no new notifications.")
     val said = items.take(6).joinToString(" ") { sentence("${it.app}: ${listOf(it.title, it.text.take(200)).filter { t -> t.isNotBlank() }.joinToString(", ")}") }
     voiceController.keepOnPhone(said)
+    items.firstOrNull { it.canReply }?.let { follow.heardFrom(it.title) }
     report("${count(items.size, "notification")}. $said")
+}
+
+private fun SkydiveAgentEngine.readFrom(name: String) {
+    val items = reader().items()
+    val who = name.lowercase().removePrefix("my ").let { library.data.value.nicknames[it] ?: name }
+    val wanted = who.ifBlank { follow.sender }
+    val found = if (wanted.isBlank()) items.filter { it.canReply }.take(1)
+        else items.filter { CommandParser.pickContact(listOf(it.title), wanted).isNotEmpty() }.take(3)
+    if (found.isEmpty()) return report(if (wanted.isBlank()) "You have no new messages." else "I don't see a new message from $wanted.")
+    follow.heardFrom(found[0].title)
+    // Oldest first, the way a conversation reads.
+    val said = "${found[0].title} on ${found[0].app} says: " + found.reversed().joinToString(" ") { sentence(it.text.take(300)) }
+    voiceController.keepOnPhone(said)
+    report(said)
 }
 
 private suspend fun SkydiveAgentEngine.reply(action: AgentAction.ReplyNotification): Boolean {
     val service = reader()
     val from = action.from.lowercase().removePrefix("my ").let { library.data.value.nicknames[it] ?: action.from }
     val open = service.items().filter { it.canReply }
-    val item = if (from.isBlank()) open.firstOrNull() else open.firstOrNull { CommandParser.pickContact(listOf(it.title), from).isNotEmpty() || it.app.equals(from, true) }
+    // "Tell him ..." means the sender just read out; never somebody else if that message has gone.
+    val last = follow.sender
+    val item = if (from.isBlank()) { if (last.isBlank()) open.firstOrNull() else open.firstOrNull { it.title == last } } else open.firstOrNull { CommandParser.pickContact(listOf(it.title), from).isNotEmpty() || it.app.equals(from, true) }
     item ?: throw fail(if (from.isBlank()) "There is no message I can reply to." else "I don't see a message from $from to reply to.")
     val text = action.text.ifBlank { askUser("What should I reply to ${item.title}?") }
     val app = item.packageName.takeIf { outOfScope(it) }

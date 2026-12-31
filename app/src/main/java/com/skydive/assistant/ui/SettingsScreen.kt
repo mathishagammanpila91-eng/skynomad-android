@@ -183,10 +183,21 @@ fun SettingsScreen(
                 ToggleRow("Hands-free: \"Hey Skynomad\" (pauses at 15% battery)", settings.wakeWord) { v -> onUpdate { it.copy(wakeWord = v) } }
                 Text(
                     "Keeps the microphone on while the floating bar is open, which uses more battery. What is heard before \"Hey Skynomad\" is not kept. " +
-                        "On phones that can't recognise speech themselves, it is handled by the phone's speech service.",
+                        "On phones that can't recognise speech themselves, it is handled by the phone's speech service. " +
+                        "It pauses while the phone is face down or in your pocket.",
                     color = SkydiveMuted,
                     fontSize = 12.sp
                 )
+                ToggleRow("Use the built-in wake word listener", settings.builtInWake) { v -> onUpdate { it.copy(builtInWake = v) } }
+                Text(
+                    "Runs inside the app and uses less battery, but misses more often. Pause briefly after \"Hey Skynomad\" before your command.",
+                    color = SkydiveMuted,
+                    fontSize = 12.sp
+                )
+                ToggleRow("Let me talk over it (\"stop\" or \"Hey Skynomad\")", settings.interrupt) { v -> onUpdate { it.copy(interrupt = v) } }
+                ToggleRow("Show my words as I speak (English, with Groq, Azure, Online or On phone)", settings.liveWords) { v -> onUpdate { it.copy(liveWords = v) } }
+                ToggleRow("Read new messages aloud", settings.announce) { v -> onUpdate { it.copy(announce = v) } }
+                Text("Needs notification access. Only while the phone is unlocked, never from \"Don't allow\" apps, and in the phone's own voice.", color = SkydiveMuted, fontSize = 12.sp)
             }
         }
 

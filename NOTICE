@@ -6,5 +6,6 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 Included in the app:
 - sherpa-onnx (Apache-2.0)
 - Silero VAD and GTCRN speech models (MIT)
+- Streaming Zipformer English models (wake word and live words), from the k2-fsa icefall project (Apache-2.0)
 - Piper voice en_US-ljspeech, trained on the public-domain LJ Speech dataset
 - espeak-ng pronunciation data (GPL-3.0), used by the Piper voice: https://github.com/espeak-ng/espeak-ng

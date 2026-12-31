@@ -205,11 +205,20 @@ object SkillParser {
     }
 
     private val readNotifications = rx("""^(?:(?:read|check|tell\s+me|what\s+are)\s+(?:me\s+)?(?:out\s+)?(?:all\s+)?(?:my\s+|the\s+)?(?:new\s+|latest\s+|unread\s+|recent\s+)*(?:notifications?|messages)(?:\s+(?:to\s+me|out|aloud|out\s+loud))*|(?:do\s+i\s+have\s+|are\s+there\s+|have\s+i\s+got\s+)?any\s+(?:new\s+|unread\s+)?(?:notifications?|messages))$""")
+    private val saidBy = rx("""^(?:what\s+did|what\s+has)\s+(.+?)\s+(?:say|said|send|sent|text|texted|message|messaged|write|wrote)(?:\s+(?:to\s+)?me)?$""")
+    private val readFrom = rx("""^(?:read|check|show)(?:\s+me)?\s+(?:the\s+|my\s+)?(?:last\s+|new\s+|latest\s+)?(?:messages?|texts?)\s+from\s+(.+)$""")
     private val replyRx = rx("""^reply(?:\s+(?:to\s+)(.+))?$""")
     private val replyBare = rx("""^reply\s+(?!to\b)(.+)$""")
 
     private fun notifications(raw: String): AgentAction? {
         if (readNotifications.matches(raw)) return AgentAction.ReadNotifications
+        (saidBy.find(raw) ?: readFrom.find(raw))?.let {
+            val who = it.groupValues[1].trim()
+            val words = who.lowercase().split(' ')
+            if (words.size <= 3 && words.first() !in setOf("i", "you", "we", "it", "that", "this", "the", "a", "an")) {
+                return AgentAction.ReadFrom(if (who.lowercase() in setOf("he", "she", "they", "him", "her", "them")) "" else who)
+            }
+        }
         replyBare.find(raw)?.let {
             val text = CommandParser.dropSaying(it.groupValues[1]).clean()
             return if (CommandParser.hasNextTask(text)) null else AgentAction.ReplyNotification("", text)

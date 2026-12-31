@@ -8,6 +8,7 @@
     <string name="notification_channel_desc">Shows when the Skynomad overlay and AI cursor are active</string>
     <string name="notification_title">Skynomad is active</string>
     <string name="notification_text">Tap to open controls, or Stop to exit overlay</string>
+    <string name="widget_label">Talk to Skynomad</string>
     <string name="action_stop">Stop</string>
     <string name="action_clear">Clear</string>
 </resources>

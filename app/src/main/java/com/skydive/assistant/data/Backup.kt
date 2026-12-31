@@ -24,6 +24,10 @@ object Backup {
             put("keepTranscript", s.keepLocalTranscript)
             put("voiceLanguage", s.voiceLanguage)
             put("wakeWord", s.wakeWord)
+            put("builtInWake", s.builtInWake)
+            put("interrupt", s.interrupt)
+            put("liveWords", s.liveWords)
+            put("announce", s.announce)
             put("strength", s.strength)
         })
         put("library", Library.toJson(d, everything = false))
@@ -55,6 +59,10 @@ object Backup {
             keepLocalTranscript = o.optBoolean("keepTranscript", now.keepLocalTranscript),
             voiceLanguage = o.optString("voiceLanguage", now.voiceLanguage),
             wakeWord = o.optBoolean("wakeWord", now.wakeWord),
+            builtInWake = o.optBoolean("builtInWake", now.builtInWake),
+            interrupt = o.optBoolean("interrupt", now.interrupt),
+            liveWords = o.optBoolean("liveWords", now.liveWords),
+            announce = o.optBoolean("announce", now.announce),
             strength = o.optString("strength", now.strength)
         )
         return settings to Library.fromJson(root.optJSONObject("library") ?: JSONObject())

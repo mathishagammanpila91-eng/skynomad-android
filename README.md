@@ -27,6 +27,16 @@ Optional, each off until you switch it on in Settings:
 
 - **Hearing you**: noise cancelling and speech detection run on the phone (Silero VAD and GTCRN, both MIT-licensed). The bubble shows what it heard. *Teach it how you speak* in Settings remembers your mishearings. Listen with Fish Audio, Groq or Azure (your own free keys), Whisper on the phone, or Android.
 - **A woman's voice** for replies: Fish Audio or HeyGen online, Azure with your own key, or Piper, built into the app for offline use.
+- **Words appear as you speak** (English), from a small model inside the app. It is a preview only and can be rough; the command still comes from your chosen engine.
+- **Talk over it**: "stop" or "Hey Skynomad" cuts a reply short and opens the microphone. It doesn't approve or stop anything by itself. Echo cancelling varies between phones.
+- **Built-in wake word** (off by default): uses less battery than Android's recognizer but misses more often. Either listener now pauses while the phone is face down or in your pocket.
+- **Follow-ups**: "send that to Sam too", "call him". "That" and "him" come only from what you said yourself in the last five minutes.
+- **"Mom", "Amma", "Dad"**: if your contact is saved under the other word, it asks once and remembers.
+- **Messages by voice**: "what did Sam say?", then "tell him I'm on my way" (it asks before sending). *Read new messages aloud* is off by default, works only while unlocked, and uses the phone's own voice.
+- **Routines** (under Saved): one phrase, several actions, spoken or typed in.
+- **Better taps**: the first look at a screen includes a picture with each button numbered. Needs a model that accepts pictures.
+- **Start it without the wake word**: a home screen widget, the Quick Settings tile, or your headset's voice button (your phone may ask which app to use).
+- **Speed** (on the Usage tab): how long hearing, the AI and the actions took for recent commands. Hearing is timed for Groq, Azure, Online and On phone.
 - **Your choice for every app** (Settings > Apps Skynomad may use): *Always allow*, *Ask every time* or *Don't allow*. New apps start on *Always allow*; choose *Ask every time* for any you want to be asked about. Sending, paying and deleting still ask, whatever you choose, and so does an app you didn't mention in the task.
 - **Banks, wallets and password apps** start on *Don't allow*. Skynomad won't open them, touch them, read them, take pictures of them or pass their notifications to any AI, and it stops if one appears mid-task. They're recognised by name, so **check the list once** and add any it missed.
 - **Bank alerts and one-time codes** in messages and notifications are never read out or sent to an AI.

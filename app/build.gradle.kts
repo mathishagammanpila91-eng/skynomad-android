@@ -44,6 +44,35 @@ val unpackPiper by tasks.registering(Sync::class) {
 }
 tasks.named("preBuild") { dependsOn(unpackPiper) }
 
+// Two small English listening models, fetched the same way: one spots "Hey Skynomad",
+// the other shows words while they are being spoken. Both run on the phone only.
+fun listeningModel(task: String, release: String, name: String, sha: String, folder: String, files: List<String>) {
+    val archive = layout.buildDirectory.file("models/$name.tar.bz2")
+    val fetch = tasks.register("fetch$task") {
+        outputs.file(archive)
+        doLast {
+            val file = archive.get().asFile.apply { parentFile.mkdirs() }
+            uri("https://github.com/k2-fsa/sherpa-onnx/releases/download/$release/$name.tar.bz2").toURL().openStream()
+                .use { input -> file.outputStream().use { input.copyTo(it) } }
+            val got = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+            check(got == sha) { "The $name download doesn't match: $got" }
+        }
+    }
+    val out = layout.buildDirectory.dir("models/$folder-assets")
+    val unpack = tasks.register("unpack$task", Sync::class) {
+        dependsOn(fetch)
+        from(tarTree(resources.bzip2(archive.get().asFile))) {
+            include(files.map { "*/$it" })
+            eachFile { relativePath = RelativePath(true, folder, relativePath.lastName) }
+            includeEmptyDirs = false
+        }
+        into(out)
+    }
+    tasks.named("preBuild") { dependsOn(unpack) }
+    android.sourceSets["main"].assets.srcDir(out)
+}
+
+
 android {
     sourceSets["main"].assets.srcDir(piperAssets)
     namespace = "com.skydive.assistant"
@@ -107,6 +136,18 @@ android {
         }
     }
 }
+
+listeningModel(
+    "WakeWord", "kws-models", "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01",
+    "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a", "kws",
+    listOf("encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx", "decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+        "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx", "tokens.txt")
+)
+listeningModel(
+    "LiveWords", "asr-models", "sherpa-onnx-streaming-zipformer-en-20M-2023-02-17",
+    "9c559283e8498d3fe95913c79ca1cb454bb26281ac2b102b41306c7d752765d9", "live",
+    listOf("encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt")
+)
 
 // Lint in this build plugin crashes on the Kotlin version the on-phone model needs. Turn back on after a plugin upgrade.
 android { lint { checkReleaseBuilds = false } }

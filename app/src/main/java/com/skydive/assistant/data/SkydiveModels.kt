@@ -165,6 +165,12 @@ data class SkydiveSettings(
     /** Fingerprint or screen lock before Skynomad sends a message or places a call. */
     val fingerprintSend: Boolean = false,
     val teachOnce: Boolean = false,
+    /** Listen for "Hey Skynomad" with the model inside the app, in place of Android's recognizer. */
+    val builtInWake: Boolean = false,
+    val interrupt: Boolean = true,
+    val liveWords: Boolean = true,
+    /** Read new messages aloud as they arrive, while the phone is unlocked. */
+    val announce: Boolean = false,
     /** Voice commands are only taken from the voice recorded on this phone. */
     val voiceLock: Boolean = false, // send speech to Fish Audio's free model through OpenRouter
     val effort: String = "" // how hard the model thinks; set per request, never saved
@@ -232,6 +238,8 @@ sealed class AgentAction {
     data class Email(val to: String, val subject: String, val body: String) : AgentAction()
     data class ReplyNotification(val from: String, val text: String) : AgentAction(), ConfirmsItself
     data object ReadNotifications : AgentAction()
+    /** "What did Sam say?" An empty name means whoever wrote last. */
+    data class ReadFrom(val from: String) : AgentAction()
 
     data class SetAlarm(val at: LocalDateTime) : AgentAction()
     data class SetTimer(val seconds: Int) : AgentAction()

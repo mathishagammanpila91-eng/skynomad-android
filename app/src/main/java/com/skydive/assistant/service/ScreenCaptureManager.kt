@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -100,7 +101,11 @@ class ScreenCaptureManager(
     }
 
     /** [zoom] = a point to show close up instead of the whole screen. */
-    suspend fun captureJpegBase64(maxWidth: Int = 540, quality: Int = 55, zoom: Pair<Float, Float>? = null): String? {
+    suspend fun captureJpegBase64(
+        maxWidth: Int = 540, quality: Int = 55, zoom: Pair<Float, Float>? = null,
+        /** Element numbers to draw where the elements are, in screen pixels. */
+        marks: List<Pair<Int, Rect>> = emptyList()
+    ): String? {
         // Prefer Android 11+ Accessibility takeScreenshot when connected (no separate projection needed)
         val a11y = SkydiveAccessibilityService.instance
         if (a11y != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -110,7 +115,7 @@ class ScreenCaptureManager(
                 }
             }
             if (a11yBmp != null) {
-                return encodeScaledJpeg(a11yBmp, maxWidth, quality, zoom).also { a11yBmp.recycle() }
+                return encodeScaledJpeg(a11yBmp, maxWidth, quality, zoom, marks).also { a11yBmp.recycle() }
             }
             return null
         }
@@ -146,7 +151,7 @@ class ScreenCaptureManager(
     }
 
     /** Scales (or crops for a close-up) and draws a faint grid marked 0 to 1000, which makes spots easier to name. */
-    private fun encodeScaledJpeg(source: Bitmap, maxWidth: Int, quality: Int, zoom: Pair<Float, Float>?): String {
+    private fun encodeScaledJpeg(source: Bitmap, maxWidth: Int, quality: Int, zoom: Pair<Float, Float>?, marks: List<Pair<Int, Rect>> = emptyList()): String {
         var left = 0
         var top = 0
         var width = source.width
@@ -176,6 +181,17 @@ class ScreenCaptureManager(
                 canvas.drawLine(0f, y, target.width.toFloat(), y, paint)
                 canvas.drawText("$mark", 2f, y - 2f, paint)
             }
+        }
+
+        val box = Paint().apply { color = Color.rgb(255, 215, 0); style = Paint.Style.STROKE; strokeWidth = 1.5f }
+        val tag = Paint().apply { color = Color.rgb(255, 215, 0) }
+        val number = Paint().apply { color = Color.BLACK; textSize = 13f; isFakeBoldText = true; isAntiAlias = true }
+        for ((id, rect) in marks) {
+            val x = (rect.left - left) * ratio
+            val y = (rect.top - top) * ratio
+            canvas.drawRect(x, y, (rect.right - left) * ratio, (rect.bottom - top) * ratio, box)
+            canvas.drawRect(x, y, x + number.measureText("$id") + 4f, y + 14f, tag)
+            canvas.drawText("$id", x + 2f, y + 12f, number)
         }
 
         val out = ByteArrayOutputStream()

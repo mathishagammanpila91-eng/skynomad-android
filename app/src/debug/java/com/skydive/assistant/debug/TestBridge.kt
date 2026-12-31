@@ -59,6 +59,8 @@ class TestBridge : BroadcastReceiver() {
             "voicecheck" -> Thread { voiceCheck(context) }.start()
             "noisecheck" -> Thread { noiseCheck(context) }.start()
             "pipercheck" -> Thread { piperCheck(context) }.start()
+            "modelcheck" -> Thread { modelCheck(context) }.start()
+            "hush" -> app.voiceController.stopConversation()
         }
         val state = app.sessionManager.state.value
         val a11y = SkydiveAccessibilityService.instance
@@ -70,6 +72,7 @@ class TestBridge : BroadcastReceiver() {
             .put("reply", state.latestReply)
             .put("prompt", state.pendingSafetyPrompt?.let { "${it.title} | ${it.reason} | ${it.actionSummary}" }.orEmpty())
             .put("log", JSONArray(state.activities.map { "${it.role}: ${it.text}" }))
+            .put("talking", state.isConversationActive)
             .put("connected", a11y != null)
             .put("front", a11y?.getActivePackageName().orEmpty())
             .put("apps", JSONArray(app.appRules.installed().map { "${it.packageName} ${it.rule}" }))
@@ -110,6 +113,23 @@ class TestBridge : BroadcastReceiver() {
         File(context.filesDir, "noise_result.txt").writeText(
             "loaded=${filter.detector() != null} speech=${hears(speech)} hiss=${hears(hiss)} cleaned=$changed kept=${hears(cleaned)}"
         )
+    }
+
+    /** The two listening models load on the phone: one stays quiet on other talk, one writes words. */
+    private fun modelCheck(context: Context) {
+        val result = runCatching {
+            val bytes = context.assets.open("noisy_speech.wav").use { it.readBytes() }
+            val data = java.nio.ByteBuffer.wrap(bytes, 44, bytes.size - 44).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            val speech = FloatArray(data.remaining()) { data.get(it) / 32768f }
+            val spotter = com.skydive.assistant.voice.Spotter(context)
+            val live = com.skydive.assistant.voice.LiveWords(context)
+            var words = ""
+            for (start in speech.indices step 1600) words = live.add(speech.copyOfRange(start, minOf(start + 1600, speech.size)))
+            words = live.add(FloatArray(16_000))
+            live.end()
+            "falsewake=${spotter.find(speech) != null} words=${words.isNotBlank()} text=$words"
+        }.getOrElse { "failed: $it" }
+        File(context.filesDir, "model_result.txt").writeText(result)
     }
 
     /** The built-in voice loads on a real phone and makes sound. */

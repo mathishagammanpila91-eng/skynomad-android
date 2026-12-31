@@ -98,12 +98,14 @@ class WhisperEar(context: Context) {
         onRejected: () -> Unit = {},
         /** Noise cancelling; null records and sends the sound untouched. */
         filter: NoiseFilter? = null,
+        /** Each piece of sound as it is recorded, for showing words live. */
+        onChunk: ((FloatArray) -> Unit)? = null,
         onText: (String?) -> Unit
     ) {
         val mine = ++turn
         Thread {
             val result = runCatching {
-                val samples = record(mine, onSpeech, onLevel, filter?.detector())
+                val samples = record(mine, onSpeech, onLevel, filter?.detector(), onChunk)
                 if (mine != turn) return@Thread
                 if (samples.isEmpty()) "" else {
                     onThinking()
@@ -127,9 +129,9 @@ class WhisperEar(context: Context) {
 
     // ponytail: loudness decides where speech starts and ends; use a voice-activity model if noisy rooms defeat it.
     @SuppressLint("MissingPermission")
-    private fun record(mine: Int, onSpeech: () -> Unit, onLevel: (Float) -> Unit, detector: Vad?): FloatArray {
+    private fun record(mine: Int, onSpeech: () -> Unit, onLevel: (Float) -> Unit, detector: Vad?, onChunk: ((FloatArray) -> Unit)? = null): FloatArray {
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE))
+        val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE * 4))
         try {
             check(mic.state == AudioRecord.STATE_INITIALIZED)
             mic.startRecording()
@@ -152,11 +154,13 @@ class WhisperEar(context: Context) {
                 }
                 onLevel((level / 4000f).coerceIn(0f, 1f))
                 kept.add(chunk.copyOf(n))
+                onChunk?.invoke(FloatArray(n) { chunk[it] / 32768f })
                 if (loud) {
                     if (!speaking) { speaking = true; onSpeech() }
                     quiet = 0
                 } else if (speaking) {
-                    if (++quiet >= 9) break
+                    // The speech detector is sure sooner than loudness is that the sentence has ended.
+                    if (++quiet >= if (detector == null) 9 else 7) break
                 } else {
                     if (kept.size > 4) kept.removeAt(0) // a little lead-in so the first sound isn't cut
                     if (count >= 80) break

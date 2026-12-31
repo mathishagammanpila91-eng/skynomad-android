@@ -19,12 +19,15 @@ class PiperVoice(private val context: Context) {
         if (!canRead(text)) return false
         var spoke = false
         return runCatching {
-            val engine = engine()
-            for (sentence in text.split(Regex("(?<=[.!?])\\s+")).filter { it.isNotBlank() }) {
+            val sentences = text.split(Regex("(?<=[.!?])\\s+")).filter { it.isNotBlank() }
+            // The next sentence is made while this one plays, so there is no gap between them.
+            var next = if (sentences.isEmpty()) null else ahead.submit<Pair<FloatArray, Int>> { sound(sentences[0]) }
+            for (i in sentences.indices) {
                 if (!stillWanted()) return true
-                val audio = engine.generate(sentence, 0, 1f)
-                check(audio.samples.isNotEmpty())
-                play(audio.samples, audio.sampleRate, stillWanted)
+                val (samples, rate) = next!!.get()
+                next = sentences.getOrNull(i + 1)?.let { s -> ahead.submit<Pair<FloatArray, Int>> { sound(s) } }
+                check(samples.isNotEmpty())
+                play(samples, rate, stillWanted)
                 spoke = true
             }
             true
@@ -33,6 +36,30 @@ class PiperVoice(private val context: Context) {
             spoke
         }
     }
+
+    private val ahead = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /** Short lines are kept once made, in memory only, so they start at once the next time. */
+    private val ready = object : LinkedHashMap<String, Pair<FloatArray, Int>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<FloatArray, Int>>?) = size > 40
+    }
+
+    private fun sound(sentence: String): Pair<FloatArray, Int> {
+        synchronized(ready) { ready[sentence] }?.let { return it }
+        val audio = engine().generate(sentence, 0, 1f)
+        val made = audio.samples to audio.sampleRate
+        if (sentence.length <= 60 && audio.samples.isNotEmpty()) synchronized(ready) { ready[sentence] = made }
+        return made
+    }
+
+    /** Makes the lines said most often before they are needed. */
+    fun prepare() {
+        if (synchronized(ready) { STOCK.all { it in ready } }) return
+        ahead.execute { runCatching { STOCK.forEach { sound(it) } } }
+    }
+
+    /** True when this line can start with no wait. */
+    fun isReady(sentence: String) = synchronized(ready) { sentence in ready }
 
     /** The sound itself, without playing it. */
     fun generate(text: String): FloatArray = engine().generate(text, 0, 1f).samples
@@ -89,6 +116,8 @@ class PiperVoice(private val context: Context) {
     }
 
     companion object {
+        val STOCK = listOf("Stopped.", "Done.", "Paused voice.", "Okay.", "Cancelled.", "Sorry, I didn't catch that.")
+
         /** Sinhala, Tamil and other scripts are left to the phone's voice. */
         fun canRead(text: String) = text.none { it.isLetter() && it.code > 0x24F }
     }

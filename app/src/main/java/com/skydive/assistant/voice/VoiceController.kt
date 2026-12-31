@@ -1,5 +1,6 @@
 package com.skydive.assistant.voice
 
+import com.skydive.assistant.Speed
 import com.skydive.assistant.agent.firstSentence
 import android.net.NetworkCapabilities
 import android.net.ConnectivityManager
@@ -137,6 +138,52 @@ class VoiceController(
     }
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
+    val spotter = Spotter(context)
+    private var spotterFailed = false
+    private val live = LiveWords(context)
+
+    /** What is being said now, so its own words can't cut it off. */
+    private var saying = ""
+
+    /** "Hey Skynomad", heard by the built-in model. */
+    private fun woken() {
+        standby = false
+        wokenByVoice = true
+        stayAwake()
+        sessionManager.updateState { it.copy(isConversationActive = true) }
+        showVoiceStatus("Yes? I'm listening")
+        startListeningInternal()
+    }
+
+    /**
+     * While it speaks, "stop" or "Hey Skynomad" cuts it off and opens the microphone. That is all it
+     * does: nothing is approved or stopped until the next words are heard.
+     */
+    private fun listenForInterruption() {
+        if (!settingsRepository.settings.value.interrupt || !conversationActive || !hasMic()) return
+        spotter.start(talkingOver = true, onWord = { word ->
+            if (word == "stop" && saying.contains("stop", ignoreCase = true)) return@start
+            mainHandler.post {
+                if (!isSpeaking) return@post
+                spotter.stop()
+                fishVoiceOut.cancel()
+                runCatching { tts?.stop() }
+                spokenEarly = null
+                mainHandler.removeCallbacks(speechWatchdog)
+                isSpeaking = false
+                if (standby) woken() else {
+                    stayAwake()
+                    startListeningInternal()
+                }
+            }
+        }, onFailed = {})
+    }
+
+    private fun hasMic() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+
+    @Volatile private var thinkingSince = 0L
+
     /** Some recognizers silently die without any callback: start over if nothing is heard from them. */
     private val listenWatchdog = Runnable {
         stopInternal(resetStatus = false)
@@ -152,6 +199,7 @@ class VoiceController(
     }
 
     private fun onSpeechFinished() {
+        spotter.stop()
         mainHandler.removeCallbacks(speechWatchdog)
         isSpeaking = false
         stayAwake()
@@ -196,6 +244,8 @@ class VoiceController(
             }
         }
     }
+
+    fun musicPlaying(): Boolean = audioManager.isMusicActive
 
     fun isConversationActive(): Boolean = conversationActive && !standby
 
@@ -302,11 +352,7 @@ class VoiceController(
         mainHandler.post {
             if (!conversationActive || isSpeaking) return@post
 
-            val hasMic = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!hasMic) {
+            if (!hasMic()) {
                 conversationActive = false
                 val msg = "Microphone permission needed. Open Skynomad and enable Microphone."
                 sessionManager.log("agent", msg)
@@ -340,6 +386,17 @@ class VoiceController(
 
             stopInternal(resetStatus = false)
             loadNames()
+
+            if (standby && settingsRepository.settings.value.builtInWake && !spotterFailed) {
+                spotter.start(
+                    talkingOver = false,
+                    onWord = { word -> mainHandler.post { if (word == "wake" && standby && conversationActive) woken() } },
+                    // Android's recognizer takes over if the built-in one can't run.
+                    onFailed = { mainHandler.post { spotterFailed = true; scheduleRearm(300L) } }
+                )
+                showVoiceStatus("Say \"Hey Skynomad\"")
+                return@post
+            }
 
             // On a weak signal Whisper, on the phone, is quicker than waiting for the upload.
             val online = onlineEngine().let { it != null && !(ear.ready() && weakSignal()) }
@@ -640,6 +697,9 @@ class VoiceController(
         engine = "On phone"
         sessionManager.updateState { it.copy(isListening = true, partialTranscript = heard) }
         showVoiceStatus(if (heard.isEmpty()) "Listening… speak naturally" else "Go on, I'm listening…")
+        // Shown only; English only, like the model.
+        val showLive = settingsRepository.settings.value.liveWords && language == "en" && !SkydiveAccessibilityService.handsOff
+        live.end()
         ear.listen(
             language,
             onSpeech = {
@@ -648,7 +708,16 @@ class VoiceController(
                 mainHandler.post { mainHandler.removeCallbacks(submitHeard); showVoiceStatus("Hearing you…") }
             },
             onLevel = { level -> sessionManager.updateState { it.copy(voiceAmplitude = level) } },
-            onThinking = { mainHandler.post { showVoiceStatus("Working out the words…") } },
+            onThinking = {
+                thinkingSince = System.currentTimeMillis()
+                mainHandler.post { showVoiceStatus("Working out the words…") }
+            },
+            onChunk = if (!showLive) null else { chunk ->
+                val words = live.add(chunk)
+                if (words.isNotEmpty() && !SkydiveAccessibilityService.handsOff) {
+                    sessionManager.updateState { it.copy(partialTranscript = CommandParser.joinSpeech(heard, words)) }
+                }
+            },
             filter = noise.takeIf { settingsRepository.settings.value.noiseCancel },
             online = if (use == null) null else { samples ->
                 // Asked again: a sign-in screen may have appeared while the user was speaking.
@@ -676,6 +745,8 @@ class VoiceController(
                 }
             },
             onText = { text ->
+                live.end()
+                if (!text.isNullOrEmpty()) Speed.heard(System.currentTimeMillis() - thinkingSince, engine)
                 mainHandler.post {
                     stopInternal(resetStatus = false)
                     when {
@@ -713,6 +784,7 @@ class VoiceController(
     private fun stopInternal(resetStatus: Boolean) {
         mainHandler.removeCallbacks(listenWatchdog)
         ear.stop()
+        spotter.stop()
         val sr = recognizer
         recognizer = null
         // A listening flag left on here would block every later re-arm.
@@ -805,6 +877,8 @@ class VoiceController(
             fishVoiceOut.cancel()
             runCatching { tts?.stop() }
         }
+        saying = if (flush) text else "$saying $text"
+        listenForInterruption()
         if (usesQueue()) {
             // Everything goes through the one queue, the phone's voice included.
             val first = if (text.length > 120) firstSentence(text) else null

@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package com.skydive.assistant
 
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +25,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class SkydiveApp : Application() {
@@ -45,7 +50,11 @@ class SkydiveApp : Application() {
         private set
 
     /** Opens the connection to the AI ahead of the first command. */
-    fun warmUp() = agentEngine.visionClient.warm(settingsRepository.settings.value)
+    fun warmUp() {
+        val settings = settingsRepository.settings.value
+        if (settings.piperSpeak && settings.speakReplies) voiceController.piper.prepare()
+        agentEngine.visionClient.warm(settings)
+    }
 
     private fun lowBattery(): StateFlow<Boolean> {
         val low = MutableStateFlow(false)
@@ -90,6 +99,9 @@ class SkydiveApp : Application() {
                 // The wake word keeps the mic open, so it pauses while the battery is low.
                 s.wakeWord && !low && st.isOverlayActive && !st.isConversationActive
             }
+                .distinctUntilChanged()
+                // The sensors are only watched while it would be listening.
+                .flatMapLatest { wanted -> if (wanted) covered(this@SkydiveApp).map { !it } else flowOf(false) }
                 .distinctUntilChanged()
                 .collect { on ->
                     if (on) voiceController.startStandby { agentEngine.submitPrompt(it, fromVoice = true) } else voiceController.stopStandby()
