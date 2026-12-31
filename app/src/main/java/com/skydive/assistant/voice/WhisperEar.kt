@@ -83,6 +83,9 @@ class WhisperEar(context: Context) {
 
     fun stop() { turn++ }
 
+    /** Set only by the debug build's tests: recorded sound that stands in for the microphone. */
+    @Volatile internal var testSound: ((ShortArray) -> Int)? = null
+
     /**
      * Records one phrase on its own thread and writes it out. [onText] gets "" when nothing was said
      * and null when Whisper itself failed. Nothing is called after [stop].
@@ -146,11 +149,15 @@ class WhisperEar(context: Context) {
         /** While waiting for more speech: stops the wait once this is true. */
         enough: () -> Boolean = { false }
     ): FloatArray {
+        val test = testSound
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE * 4))
+        val mic = if (test != null) null else
+            AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE * 4))
         try {
-            check(mic.state == AudioRecord.STATE_INITIALIZED)
-            mic.startRecording()
+            if (mic != null) {
+                check(mic.state == AudioRecord.STATE_INITIALIZED)
+                mic.startRecording()
+            }
             val chunk = ShortArray(RATE / 10)
             val kept = ArrayList<ShortArray>()
             var floor = Float.MAX_VALUE
@@ -158,7 +165,7 @@ class WhisperEar(context: Context) {
             var quiet = 0
             var count = 0
             while (mine == turn && count < 300) { // 30 seconds at most
-                val n = mic.read(chunk, 0, chunk.size)
+                val n = test?.invoke(chunk) ?: mic!!.read(chunk, 0, chunk.size)
                 check(n > 0)
                 count++
                 val level = sqrt(chunk.take(n).sumOf { it.toDouble() * it } / n).toFloat()
@@ -189,8 +196,8 @@ class WhisperEar(context: Context) {
             for (part in kept) for (s in part) out[i++] = s / 32768f
             return out
         } finally {
-            runCatching { mic.stop() }
-            mic.release()
+            runCatching { mic?.stop() }
+            mic?.release()
         }
     }
 

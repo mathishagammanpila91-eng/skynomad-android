@@ -66,6 +66,7 @@ class TestBridge : BroadcastReceiver() {
                 app.sessionManager.log("test", "heard=$words as=${ear.sentAs}")
             }.start()
             "voicecheck" -> Thread { voiceCheck(context) }.start()
+            "pausecheck" -> pauseCheck(context, twice = arg == "twice")
             "noisecheck" -> Thread { noiseCheck(context) }.start()
             "pipercheck" -> Thread { piperCheck(context) }.start()
             "modelcheck" -> Thread { modelCheck(context) }.start()
@@ -139,6 +140,35 @@ class TestBridge : BroadcastReceiver() {
             "falsewake=${spotter.find(speech) != null} words=${words.isNotBlank()} text=$words"
         }.getOrElse { "failed: $it" }
         File(context.filesDir, "model_result.txt").writeText(result)
+    }
+
+    /**
+     * The real listening loop, fed recorded speech instead of the microphone. With [twice], more is
+     * said after a pause, while the first part is still being written out.
+     */
+    private fun pauseCheck(context: Context, twice: Boolean) {
+        val bytes = context.assets.open("noisy_speech.wav").use { it.readBytes() }
+        val data = java.nio.ByteBuffer.wrap(bytes, 44, bytes.size - 44).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val speech = ShortArray(data.remaining()) { data.get(it) }
+        val pause = ShortArray(3 * 16_000)
+        val sound = if (twice) speech + pause + speech else speech
+        var at = 0
+        var pieces = 0
+        val ear = SkydiveApp.instance.voiceController.ear
+        val app = SkydiveApp.instance
+        ear.testSound = { chunk ->
+            Thread.sleep(100) // as fast as a microphone, no faster
+            for (i in chunk.indices) chunk[i] = if (at < sound.size) sound[at++] else 0
+            chunk.size
+        }
+        val filter = com.skydive.assistant.voice.NoiseFilter(context)
+        ear.listen(
+            "en", onSpeech = {}, onLevel = {}, onThinking = {},
+            online = { _ -> val n = ++pieces; Thread.sleep(4_000); "piece $n" }, filter = filter
+        ) { text ->
+            ear.testSound = null
+            app.sessionManager.log("test", "paused=$text")
+        }
     }
 
     /** The built-in voice loads on a real phone and makes sound. */

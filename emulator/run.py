@@ -339,6 +339,15 @@ def test_noise_cancelling_runs_on_the_phone():
     assert result == "loaded=true speech=true hiss=false cleaned=true kept=true", result or "no result: the app may have crashed"
 
 
+def test_words_said_while_writing_are_kept():
+    for arg, expected in (("once", "paused=piece 1"), ("twice", "paused=piece 1 piece 2")):
+        reset()
+        bridge("pausecheck", arg)
+        state = wait(lambda s: any("paused=" in line for line in s["log"]), "the listening to finish", 90)
+        line = next(line for line in state["log"] if "paused=" in line)
+        assert line.endswith(expected), f"{arg}: {line}"
+
+
 def test_built_in_voice_speaks_on_the_phone():
     bridge("pipercheck")
     deadline = time.time() + 180
@@ -500,7 +509,7 @@ def main():
              test_message_on_screen_cannot_add_an_app, test_login_is_handed_over_and_continue_works,
              test_risky_buttons_ask_first, test_checkout_pay_is_the_users, test_stop_from_notification,
              test_listening_models_run_on_the_phone, test_voice_button_starts_listening, test_google_listens_and_speaks,
-             test_sending_needs_a_fingerprint, test_teach_once_repeats_the_presses, test_ask_about_the_screen, test_voice_model_loads_on_the_phone, test_noise_cancelling_runs_on_the_phone, test_built_in_voice_speaks_on_the_phone,
+             test_sending_needs_a_fingerprint, test_teach_once_repeats_the_presses, test_ask_about_the_screen, test_voice_model_loads_on_the_phone, test_noise_cancelling_runs_on_the_phone, test_words_said_while_writing_are_kept, test_built_in_voice_speaks_on_the_phone,
              test_misheard_name_is_asked_once_and_remembered, test_everyday_questions_do_not_need_the_ai,
              test_online_voice_speaks_saves_and_listens, test_a_second_voice_takes_over, test_a_repeated_command_skips_the_ai,
              test_planned_steps_stop_when_the_screen_changes]
