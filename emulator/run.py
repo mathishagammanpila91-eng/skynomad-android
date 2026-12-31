@@ -333,7 +333,10 @@ def test_built_in_voice_speaks_on_the_phone():
     while time.time() < deadline and not result:
         time.sleep(3)
         result = shell(f"run-as {APP} cat files/piper_result.txt", check=False).strip()
-    assert result == "made=true loud=true", result or "no result: the app may have crashed"
+    if not result.startswith("made=true loud=true"):
+        words = ("sherpa", "espeak", "offline-tts", "piper", "PiperVoice", "onnx")
+        print("\n".join(l for l in shell("logcat -d", check=False).splitlines() if any(w.lower() in l.lower() for w in words))[-6000:])
+    assert result.startswith("made=true loud=true"), result or "no result: the app may have crashed"
 
 
 def add_contact(name, number):

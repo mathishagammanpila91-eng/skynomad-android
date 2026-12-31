@@ -116,7 +116,7 @@ class TestBridge : BroadcastReceiver() {
     private fun piperCheck(context: Context) {
         val result = runCatching {
             val samples = SkydiveApp.instance.voiceController.piper.generate("Opening WhatsApp now.")
-            "made=${samples.size > 10_000} loud=${samples.any { kotlin.math.abs(it) > 0.1f }}"
+            "made=${samples.size > 10_000} loud=${samples.any { kotlin.math.abs(it) > 0.1f }} samples=${samples.size} peak=${samples.maxOfOrNull { kotlin.math.abs(it) }}"
         }.getOrElse { "failed: $it" }
         File(context.filesDir, "piper_result.txt").writeText(result)
     }
