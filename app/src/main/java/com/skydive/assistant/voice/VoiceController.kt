@@ -600,7 +600,6 @@ class VoiceController(
                 }
             },
             isUser = if (locked) lock::isOwner else null,
-            answering = sessionManager.state.value.status == AgentStatus.CONFIRMING,
             onRejected = {
                 mainHandler.post {
                     stopInternal(resetStatus = false)

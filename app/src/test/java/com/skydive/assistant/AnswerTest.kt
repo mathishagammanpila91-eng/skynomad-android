@@ -2,7 +2,7 @@ package com.skydive.assistant
 
 import com.skydive.assistant.agent.CommandParser
 import com.skydive.assistant.voice.FishVoice
-import com.skydive.assistant.voice.quietLevel
+import com.skydive.assistant.voice.speechThreshold
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -20,9 +20,12 @@ class AnswerTest {
         assertEquals(false, CommandParser.yesNo("no, don't send it"))
     }
 
-    @Test fun `an immediate answer still counts as speech`() {
-        val floor = quietLevel(Float.MAX_VALUE, 3000f, answering = true)
-        assertTrue(3000f > maxOf(floor * 3f, 500f))
+    @Test fun `talking at once still counts as speech`() {
+        assertTrue(3000f > speechThreshold(floor = 3000f, tenths = 1))
+    }
+
+    @Test fun `a steady noisy room stops counting after three seconds`() {
+        assertTrue(1500f < speechThreshold(floor = 1500f, tenths = 31))
     }
 
     @Test fun `bare samples are labelled for the player`() {

@@ -95,14 +95,12 @@ class WhisperEar(context: Context) {
         /** When set, speech it rejects is never sent anywhere, and only "stop" is taken from it. */
         isUser: ((FloatArray) -> Boolean)? = null,
         onRejected: () -> Unit = {},
-        /** A short answer such as "yes" is expected, maybe straight away. */
-        answering: Boolean = false,
         onText: (String?) -> Unit
     ) {
         val mine = ++turn
         Thread {
             val result = runCatching {
-                val samples = record(mine, onSpeech, onLevel, answering)
+                val samples = record(mine, onSpeech, onLevel)
                 if (mine != turn) return@Thread
                 if (samples.isEmpty()) "" else {
                     onThinking()
@@ -125,7 +123,7 @@ class WhisperEar(context: Context) {
 
     // ponytail: loudness decides where speech starts and ends; use a voice-activity model if noisy rooms defeat it.
     @SuppressLint("MissingPermission")
-    private fun record(mine: Int, onSpeech: () -> Unit, onLevel: (Float) -> Unit, answering: Boolean): FloatArray {
+    private fun record(mine: Int, onSpeech: () -> Unit, onLevel: (Float) -> Unit): FloatArray {
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE))
         try {
@@ -142,8 +140,8 @@ class WhisperEar(context: Context) {
                 check(n > 0)
                 count++
                 val level = sqrt(chunk.take(n).sumOf { it.toDouble() * it } / n).toFloat()
-                floor = quietLevel(floor, level, answering)
-                val loud = level > maxOf(floor * 3f, 500f)
+                floor = minOf(floor, level.coerceAtLeast(50f))
+                val loud = level > speechThreshold(floor, count)
                 onLevel((level / 4000f).coerceIn(0f, 1f))
                 kept.add(chunk.copyOf(n))
                 if (loud) {
@@ -197,8 +195,8 @@ class WhisperEar(context: Context) {
 }
 
 /**
- * The background noise so far. Someone answering at once would otherwise set it to the level of
- * their own voice, and a one-word answer would never count as speech.
+ * How loud counts as talking, [tenths] of a second into listening. Someone who speaks at once would
+ * otherwise set the background level with their own voice, so early on that level is held down.
  */
-internal fun quietLevel(before: Float, now: Float, answering: Boolean): Float =
-    minOf(before, now.coerceIn(50f, if (answering) 300f else Float.MAX_VALUE))
+internal fun speechThreshold(floor: Float, tenths: Int): Float =
+    maxOf((if (tenths <= 30) minOf(floor, 300f) else floor) * 3f, 400f)
