@@ -195,7 +195,7 @@ fun SettingsScreen(
                     fontSize = 12.sp
                 )
                 ToggleRow("Let me talk over it (\"stop\" or \"Hey Skynomad\")", settings.interrupt) { v -> onUpdate { it.copy(interrupt = v) } }
-                ToggleRow("Show my words as I speak (English, with Groq, Azure, Online or On phone)", settings.liveWords) { v -> onUpdate { it.copy(liveWords = v) } }
+                ToggleRow("Show my words as I speak (English, with Groq, Azure, Google, Online or On phone)", settings.liveWords) { v -> onUpdate { it.copy(liveWords = v) } }
                 ToggleRow("Read new messages aloud", settings.announce) { v -> onUpdate { it.copy(announce = v) } }
                 Text("Needs notification access. Only while the phone is unlocked, never from \"Don't allow\" apps, and in the phone's own voice.", color = SkydiveMuted, fontSize = 12.sp)
             }
@@ -232,12 +232,13 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsCard("Voice", "Online is Fish Audio, through your OpenRouter key. Groq and Azure need their own free keys. On phone is Whisper.") {
+            SettingsCard("Voice", "Online is Fish Audio, through your OpenRouter key. Groq, Azure and Google need their own keys. On phone is Whisper.") {
                 Text("Listen with", color = SkydiveText, fontSize = 13.sp)
                 Choices(
-                    listOf("Online", "Groq", "Azure", "On phone", "Android"),
-                    if (settings.groq) 1 else if (settings.azure) 2 else if (settings.fishVoice) 0 else if (settings.whisper) 3 else 4
-                ) { pick -> onUpdate { it.copy(fishVoice = pick == 0, groq = pick == 1, azure = pick == 2, whisper = pick == 3) } }
+                    listOf("Online", "Groq", "Azure", "Google", "On phone", "Android"),
+                    if (settings.groq) 1 else if (settings.azure) 2 else if (settings.google) 3 else if (settings.fishVoice) 0 else if (settings.whisper) 4 else 5
+                ) { pick -> onUpdate { it.copy(fishVoice = pick == 0, groq = pick == 1, azure = pick == 2, google = pick == 3, whisper = pick == 4) } }
+                if (settings.google) Text("Your voice and your app names (not blocked apps, not contacts) go to Google.", color = SkydiveMuted, fontSize = 12.sp)
                 if (settings.azure) Text("Your voice goes to Microsoft. The free plan can't be told your app names.", color = SkydiveMuted, fontSize = 12.sp)
                 if (settings.groq) {
                     OutlinedTextField(
@@ -255,9 +256,21 @@ fun SettingsScreen(
                 Text("Works with every choice except Android, whose listening does its own.", color = SkydiveMuted, fontSize = 12.sp)
                 Text("Speak with", color = SkydiveText, fontSize = 13.sp)
                 Choices(
-                    listOf("Online", "Azure", "Piper", "Android"),
-                    if (settings.azureSpeak) 1 else if (settings.fishSpeak) 0 else if (settings.piperSpeak) 2 else 3
-                ) { pick -> onUpdate { it.copy(fishSpeak = pick == 0, azureSpeak = pick == 1, piperSpeak = pick == 2) } }
+                    listOf("Online", "Azure", "Google", "Piper", "Android"),
+                    if (settings.azureSpeak) 1 else if (settings.googleSpeak) 2 else if (settings.fishSpeak) 0 else if (settings.piperSpeak) 3 else 4
+                ) { pick -> onUpdate { it.copy(fishSpeak = pick == 0, azureSpeak = pick == 1, googleSpeak = pick == 2, piperSpeak = pick == 3) } }
+                if (settings.google || settings.googleSpeak) {
+                    OutlinedTextField(
+                        value = settings.googleKey,
+                        onValueChange = { v -> onUpdate { it.copy(googleKey = v) } },
+                        label = { Text("Google Cloud API key (from console.cloud.google.com)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        colors = fieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Google needs billing switched on, even within its free allowance.", color = SkydiveMuted, fontSize = 12.sp)
+                }
                 if (settings.azure || settings.azureSpeak) {
                     OutlinedTextField(
                         value = settings.azureKey,
@@ -278,13 +291,13 @@ fun SettingsScreen(
                     )
                 }
                 Text(
-                    "Skynomad speaks in a woman's voice. Online sends replies to Fish Audio, or HeyGen if that fails; Azure sends them to Microsoft. Piper is built into the app and works offline. It also covers notification read-outs, long numbers and no signal, unless you pick Android.",
+                    "Skynomad speaks in a woman's voice. Online sends replies to Fish Audio, or HeyGen if that fails; Azure sends them to Microsoft, and Google to Google (English only). Piper is built into the app and works offline. It also covers notification read-outs, long numbers and no signal, unless you pick Android.",
                     color = SkydiveMuted,
                     fontSize = 12.sp
                 )
                 Text(
                     if (!settings.onOpenRouter) "The Online choices need OpenRouter as your AI provider, with its key."
-                    else "Online, Groq and Azure send your voice away. If they fail, Whisper (if downloaded) or Android takes over. " +
+                    else "Online, Groq, Azure and Google send your voice away. If they fail, Whisper (if downloaded) or Android takes over. " +
                         "Not used for \"Hey Skynomad\", sign-ins, payments or blocked apps.",
                     color = SkydiveMuted,
                     fontSize = 12.sp

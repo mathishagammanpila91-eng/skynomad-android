@@ -49,7 +49,16 @@ class TestBridge : BroadcastReceiver() {
                 app.voiceController.fishVoiceOut.url = arg
                 app.settingsRepository.update { it.copy(speakReplies = true, fishSpeak = true) }
             }
-            "quiet" -> app.settingsRepository.update { it.copy(speakReplies = false) }
+            "quiet" -> app.settingsRepository.update { it.copy(speakReplies = false, googleSpeak = false, googleKey = "") }
+            "speak_google" -> {
+                app.voiceController.fishVoiceOut.googleUrl = "$arg/text:synthesize"
+                app.settingsRepository.update { it.copy(speakReplies = true, fishSpeak = false, googleSpeak = true, googleKey = "test-google-key") }
+            }
+            "googlecheck" -> Thread {
+                val tone = FloatArray(16_000) { (kotlin.math.sin(it * 0.17) * 0.4).toFloat() }
+                val words = com.skydive.assistant.voice.GoogleEar("$arg/speech:recognize").transcribe(tone, "test-google-key", "en-LK", listOf("WhatsApp"))
+                app.sessionManager.log("test", "google=$words")
+            }.start()
             "listencheck" -> Thread {
                 val ear = com.skydive.assistant.voice.FishEar(arg)
                 val tone = FloatArray(16_000) { (kotlin.math.sin(it * 0.17) * 0.4).toFloat() }

@@ -70,6 +70,7 @@ class VoiceController(
     private val fish = FishEar()
     private val groq = GroqEar()
     private val azure = AzureEar()
+    private val google = GoogleEar()
     val piper = PiperVoice(context)
     private val noise = NoiseFilter(context)
     val taught = HeardWords.Memory(context.getSharedPreferences("skynomad_heard_v1", Context.MODE_PRIVATE))
@@ -404,7 +405,7 @@ class VoiceController(
                 voiceUnavailable("\"Only my voice\" is on, but Whisper or your voice print is missing. Type instead, or fix it in Settings.")
                 return@post
             }
-            if (!standby && (locked || online || (!whisperFailed && settingsRepository.settings.value.run { whisper || fishVoice || groq || this.azure } && ear.ready()))) {
+            if (!standby && (locked || online || (!whisperFailed && settingsRepository.settings.value.run { whisper || fishVoice || groq || this.azure || this.google } && ear.ready()))) {
                 listenWithWhisper(online)
                 return@post
             }
@@ -614,6 +615,7 @@ class VoiceController(
         return when {
             s.groq && s.groqKey.isNotBlank() && !groq.resting() -> "Groq"
             s.azure && hasAzure() && !azure.resting() -> "Azure"
+            s.google && s.googleKey.isNotBlank() && !google.resting() -> "Google"
             s.fishVoice && canFish() && !fish.resting() -> "Online"
             else -> null
         }
@@ -624,6 +626,11 @@ class VoiceController(
     private fun azureHears(samples: FloatArray): String? {
         val s = settingsRepository.settings.value
         return azure.transcribe(samples, s.azureKey, s.azureRegion, s.voiceLanguage.ifEmpty { Locale.getDefault().toLanguageTag() })
+    }
+
+    private fun googleHears(samples: FloatArray): String? {
+        val s = settingsRepository.settings.value
+        return google.transcribe(samples, s.googleKey, s.voiceLanguage.ifEmpty { Locale.getDefault().toLanguageTag() }, appHints())
     }
 
     private fun canFish() = settingsRepository.settings.value.let { it.apiKey.isNotBlank() && it.baseUrl.toHttpUrlOrNull()?.host == "openrouter.ai" }
@@ -671,6 +678,7 @@ class VoiceController(
                     if (canFish()) add("Online" to fish.transcribe(samples, s.apiKey))
                     if (s.groqKey.isNotBlank()) add("Groq" to groq.transcribe(samples, s.groqKey, language, appHints()))
                     if (hasAzure()) add("Azure" to azureHears(samples))
+                    if (s.googleKey.isNotBlank()) add("Google" to googleHears(samples))
                     if (ear.ready()) add("On phone" to runCatching { ear.transcribe(samples, language) }.getOrNull())
                 }
                 val lines = heard.map { (name, text) ->
@@ -725,6 +733,8 @@ class VoiceController(
                     groq.transcribe(samples, settingsRepository.settings.value.groqKey, language, appHints())?.also { engine = use }
                 } else if (use == "Azure") {
                     azureHears(samples)?.also { engine = use }
+                } else if (use == "Google") {
+                    googleHears(samples)?.also { engine = use }
                 } else {
                     val key = settingsRepository.settings.value.apiKey
                     fish.transcribe(samples, key) ?: if (!fish.lostConnection || ear.ready()) null else {
@@ -812,7 +822,7 @@ class VoiceController(
     }
 
     /** Every choice but "Android" speaks through one queue, so voices never talk over each other. */
-    private fun usesQueue() = settingsRepository.settings.value.let { it.fishSpeak || it.azureSpeak || it.piperSpeak }
+    private fun usesQueue() = settingsRepository.settings.value.let { it.fishSpeak || it.azureSpeak || it.googleSpeak || it.piperSpeak }
     private val privateText = java.util.Collections.synchronizedList(mutableListOf<String>())
     private var spokenEarly: String? = null
     @Volatile private var lastUtterance = ""
@@ -861,6 +871,7 @@ class VoiceController(
         val ours = fishVoiceOut.url != FishVoice.URL || s.baseUrl.toHttpUrlOrNull()?.host == "openrouter.ai"
         return when {
             s.azureSpeak && hasAzure() -> FishVoice.Route(listOf(FishVoice.Voice.AZURE), s.azureKey, s.azureRegion)
+            s.googleSpeak && s.googleKey.isNotBlank() && Google.canRead(text) -> FishVoice.Route(listOf(FishVoice.Voice.GOOGLE), s.googleKey)
             s.fishSpeak && s.apiKey.isNotBlank() && ours -> FishVoice.Route(listOf(FishVoice.Voice.FISH, FishVoice.Voice.HEYGEN), s.apiKey)
             else -> null
         }

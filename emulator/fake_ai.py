@@ -1,4 +1,5 @@
 """A stand-in for the online AI: it answers from a script and records everything it is sent."""
+import base64
 import json
 import re
 import pathlib
@@ -12,6 +13,7 @@ spoken = []    # sentences asked for in the online voice
 broken = set()
 copied = []  # whether each sentence came with a voice to copy
 heard = []     # formats of the recordings sent to be written out
+googled = []   # (path, key header, body) of the Google speech requests
 
 
 # Half a second of tone, as the speech service would send it.
@@ -40,6 +42,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        if self.path.endswith(("/speech:recognize", "/text:synthesize")):
+            googled.append((self.path, self.headers.get("X-Goog-Api-Key"), json.loads(raw)))
+            if self.path.endswith("/speech:recognize"):
+                reply = {"results": [{"alternatives": [{"transcript": "hello from google"}]}]}
+            else:
+                reply = {"audioContent": base64.b64encode(TONE).decode()}
+            return self.send(json.dumps(reply).encode(), "application/json")
         if self.path.endswith("/audio/speech"):
             asked = json.loads(raw)
             if asked["model"] in broken:

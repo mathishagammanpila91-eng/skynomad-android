@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class FishVoice(private val context: Context, private val phone: (text: String, stillWanted: () -> Boolean) -> Unit) {
     @Volatile var url = URL
+    @Volatile var googleUrl = Google.SPEAK
     /** How the last sentence was spoken, for tests: "fish", "saved" or "phone". */
     @Volatile var last = ""
 
@@ -57,6 +58,7 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
     /** The free online voices, in the order they are tried. */
     enum class Voice(val model: String, val speaker: String? = null, val format: String = "mp3") {
         AZURE("azure", "en-US-JennyNeural"),
+        GOOGLE("google", Google.VOICE),
         FISH("fish-audio/s3-pro:free"),
         HEYGEN("heygen/heygen-voice-1-turbo:free", "nadine", "pcm")
     }
@@ -114,6 +116,17 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
         return call
     }
 
+    private fun google(text: String, key: String): Call {
+        val call = http.newCall(
+            Request.Builder().url(googleUrl)
+                .header("X-Goog-Api-Key", key.trim())
+                .post(Google.speechBody(text).toString().toRequestBody("application/json".toMediaType()))
+                .build()
+        )
+        calls.add(call)
+        return call
+    }
+
     private fun speech(voice: Voice, text: String, key: String): Call {
         val json = JSONObject().put("model", voice.model).put("input", text).put("response_format", voice.format)
         // Fish picks a new voice for every request unless it is given one to copy.
@@ -159,8 +172,18 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
             runCatching {
                 if (voice == Voice.FISH) sample(route.key)
                 check(mine == turn)
-                call = if (voice == Voice.AZURE) azure(text, route) else speech(voice, text, route.key)
+                call = when (voice) {
+                    Voice.AZURE -> azure(text, route)
+                    Voice.GOOGLE -> google(text, route.key)
+                    else -> speech(voice, text, route.key)
+                }
                 call!!.execute().use { response ->
+                    // Google wraps the sound in JSON.
+                    if (voice == Voice.GOOGLE) {
+                        check(response.isSuccessful)
+                        Google.audio(JSONObject(response.body!!.string())).let { sound.add(it, it.size) }
+                        return@use
+                    }
                     // It won't copy the voice after all: its own would be a random one, so it isn't used.
                     if (voice == Voice.FISH && response.code == 400) refusesReference = true
                     check(response.isSuccessful && response.body!!.contentType()?.type == "audio")

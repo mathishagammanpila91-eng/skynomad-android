@@ -13,6 +13,7 @@ class SettingsRepository(context: Context) {
     private val keys = ApiKeyStore(prefs)
     private val groqKeys = ApiKeyStore(prefs, plain = "groq_key", encrypted = "groq_key_encrypted")
     private val azureKeys = ApiKeyStore(prefs, plain = "azure_key", encrypted = "azure_key_encrypted")
+    private val googleKeys = ApiKeyStore(prefs, plain = "google_key", encrypted = "google_key_encrypted")
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<SkydiveSettings> = _settings.asStateFlow()
 
@@ -45,6 +46,9 @@ class SettingsRepository(context: Context) {
             azureRegion = prefs.getString("azure_region", "").orEmpty(),
             azure = prefs.getBoolean("azure", false),
             azureSpeak = prefs.getBoolean("azure_speak", false),
+            googleKey = googleKeys.read(),
+            google = prefs.getBoolean("google", false),
+            googleSpeak = prefs.getBoolean("google_speak", false),
             piperSpeak = prefs.getBoolean("piper_speak", false),
             groq = prefs.getBoolean("groq", false),
             noiseCancel = prefs.getBoolean("noise_cancel", true),
@@ -107,12 +111,15 @@ class SettingsRepository(context: Context) {
             .putString("azure_region", next.azureRegion)
             .putBoolean("azure", next.azure)
             .putBoolean("azure_speak", next.azureSpeak)
+            .putBoolean("google", next.google)
+            .putBoolean("google_speak", next.googleSpeak)
             .putBoolean("piper_speak", next.piperSpeak)
             .putBoolean("noise_cancel", next.noiseCancel)
             .apply()
         if (next.apiKey != before.apiKey) keys.write(next.apiKey)
         if (next.groqKey != before.groqKey) groqKeys.write(next.groqKey)
         if (next.azureKey != before.azureKey) azureKeys.write(next.azureKey)
+        if (next.googleKey != before.googleKey) googleKeys.write(next.googleKey)
     }
 
     fun resetMemory() {

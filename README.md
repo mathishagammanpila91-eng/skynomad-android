@@ -25,8 +25,8 @@ Optional, each off until you switch it on in Settings:
 
 ## New in 1.7: safety and control
 
-- **Hearing you**: noise cancelling and speech detection run on the phone (Silero VAD and GTCRN, both MIT-licensed). The bubble shows what it heard. *Teach it how you speak* in Settings remembers your mishearings. Listen with Fish Audio, Groq or Azure (your own free keys), Whisper on the phone, or Android.
-- **A woman's voice** for replies: Fish Audio or HeyGen online, Azure with your own key, or Piper, built into the app for offline use.
+- **Hearing you**: noise cancelling and speech detection run on the phone (Silero VAD and GTCRN, both MIT-licensed). The bubble shows what it heard. *Teach it how you speak* in Settings remembers your mishearings. Listen with Fish Audio, Groq, Azure or Google Cloud (your own keys; Google needs billing switched on), Whisper on the phone, or Android.
+- **A woman's voice** for replies: Fish Audio or HeyGen online, Azure or Google Cloud with your own key, or Piper, built into the app for offline use.
 - **Words appear as you speak** (English), from a small model inside the app. It is a preview only and can be rough; the command still comes from your chosen engine.
 - **Talk over it**: "stop" or "Hey Skynomad" cuts a reply short and opens the microphone. It doesn't approve or stop anything by itself. Echo cancelling varies between phones.
 - **Built-in wake word** (off by default): uses less battery than Android's recognizer but misses more often. Either listener now pauses while the phone is face down or in your pocket.

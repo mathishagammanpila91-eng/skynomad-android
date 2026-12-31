@@ -412,6 +412,23 @@ def test_online_voice_speaks_saves_and_listens():
         bridge("quiet")
 
 
+def test_google_listens_and_speaks():
+    reset()
+    fake_ai.googled.clear()
+    bridge("speak_google", AI + "/v1")
+    try:
+        bridge("prompt", "what are my reminders")
+        wait(lambda s: s["spoken"] == "google", "the reply in Google's voice")
+        bridge("googlecheck", AI + "/v1")
+        wait(lambda s: any("google=hello from google" in line for line in s["log"]), "Google's words")
+        assert all(key == "test-google-key" for _, key, _ in fake_ai.googled), fake_ai.googled
+        assert all("key=" not in path for path, _, _ in fake_ai.googled)
+        stored = shell(f"run-as {APP} grep -r test-google-key shared_prefs", check=False)
+        assert not stored.strip(), "the Google key is stored in plain text"
+    finally:
+        bridge("quiet")
+
+
 def test_a_second_voice_takes_over():
     reset()
     fake_ai.spoken.clear()
@@ -464,7 +481,7 @@ def main():
              test_blocked_app_is_never_opened_read_or_captured, test_blocked_app_opening_halfway_stops_the_task,
              test_message_on_screen_cannot_add_an_app, test_login_is_handed_over_and_continue_works,
              test_risky_buttons_ask_first, test_checkout_pay_is_the_users, test_stop_from_notification,
-             test_listening_models_run_on_the_phone, test_voice_button_starts_listening,
+             test_listening_models_run_on_the_phone, test_voice_button_starts_listening, test_google_listens_and_speaks,
              test_sending_needs_a_fingerprint, test_teach_once_repeats_the_presses, test_voice_model_loads_on_the_phone, test_noise_cancelling_runs_on_the_phone, test_built_in_voice_speaks_on_the_phone,
              test_misheard_name_is_asked_once_and_remembered, test_everyday_questions_do_not_need_the_ai,
              test_online_voice_speaks_saves_and_listens, test_a_second_voice_takes_over, test_a_repeated_command_skips_the_ai,

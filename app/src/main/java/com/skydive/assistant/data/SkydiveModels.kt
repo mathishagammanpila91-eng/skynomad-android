@@ -150,6 +150,10 @@ data class SkydiveSettings(
     /** Listen with Azure, and speak with it. */
     val azure: Boolean = false,
     val azureSpeak: Boolean = false,
+    val googleKey: String = "",
+    /** Listen with Google Cloud, and speak with it. */
+    val google: Boolean = false,
+    val googleSpeak: Boolean = false,
     /** Reply with the voice built into the app. */
     val piperSpeak: Boolean = false,
     val baseUrl: String = AiProvider.OPENAI.defaultBaseUrl,
