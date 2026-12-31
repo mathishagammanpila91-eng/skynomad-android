@@ -270,7 +270,7 @@ object CommandParser {
         if (soundKey(query).length < 4) null else closeNames(labels, query).firstOrNull()
 
     /** 1 for the same, 0 for nothing in common (edit distance over the longer one). */
-    private fun likeness(a: String, b: String): Float {
+    internal fun likeness(a: String, b: String): Float {
         if (a.isEmpty() || b.isEmpty()) return 0f
         var row = IntArray(b.length + 1) { it }
         for (i in 1..a.length) {

@@ -36,6 +36,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,7 +74,10 @@ fun SettingsScreen(
     onDownloadWhisper: () -> Unit,
     onRemoveWhisper: () -> Unit,
     voiceLockStatus: String,
-    onTeachVoice: () -> Unit
+    onTeachVoice: () -> Unit,
+    teachStatus: String,
+    onTeachWords: (String) -> Unit,
+    onForgetWords: () -> Unit
 ) {
     // Skynomad never presses its own settings, so it can't change its own safety choices.
     DisposableEffect(Unit) {
@@ -212,27 +219,60 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsCard("Voice", "Online is free, through your OpenRouter key. On phone is Whisper.") {
+            SettingsCard("Voice", "Online is Fish Audio, through your OpenRouter key. Groq needs its own free key. On phone is Whisper.") {
                 Text("Listen with", color = SkydiveText, fontSize = 13.sp)
                 Choices(
-                    listOf("Online", "On phone", "Android"),
-                    if (settings.fishVoice) 0 else if (settings.whisper) 1 else 2
-                ) { pick -> onUpdate { it.copy(fishVoice = pick == 0, whisper = pick == 1) } }
+                    listOf("Online", "Groq", "On phone", "Android"),
+                    if (settings.groq) 1 else if (settings.fishVoice) 0 else if (settings.whisper) 2 else 3
+                ) { pick -> onUpdate { it.copy(fishVoice = pick == 0, groq = pick == 1, whisper = pick == 2) } }
+                if (settings.groq) {
+                    OutlinedTextField(
+                        value = settings.groqKey,
+                        onValueChange = { v -> onUpdate { it.copy(groqKey = v) } },
+                        label = { Text("Groq key (free, from console.groq.com)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        colors = fieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Your voice and your app names (not blocked apps, not contacts) go to Groq.", color = SkydiveMuted, fontSize = 12.sp)
+                }
+                ToggleRow("Noise cancelling", settings.noiseCancel) { v -> onUpdate { it.copy(noiseCancel = v) } }
+                Text("Works with Online, Groq and On phone. Android's own listening does its own.", color = SkydiveMuted, fontSize = 12.sp)
                 Text("Speak with", color = SkydiveText, fontSize = 13.sp)
                 Choices(listOf("Online", "Android"), if (settings.fishSpeak) 0 else 1) { pick -> onUpdate { it.copy(fishSpeak = pick == 0) } }
-                TextButton(onClick = { SkydiveApp.instance.voiceController.newVoice() }) { Text("Pick a new online voice", color = SkydiveCyan) }
                 Text(
-                    "Speaking online sends Skynomad's replies to Fish Audio, or to HeyGen if Fish fails. Notification read-outs and anything with long numbers use the phone's voice.",
+                    "Skynomad speaks in a woman's voice. Speaking online sends Skynomad's replies to Fish Audio, or to HeyGen if Fish fails. Notification read-outs and anything with long numbers use the phone's voice.",
                     color = SkydiveMuted,
                     fontSize = 12.sp
                 )
                 Text(
                     if (!settings.onOpenRouter) "Needs OpenRouter as your AI provider, with its key."
-                    else "Online sends your voice away, and falls back to Whisper (if downloaded), then Android. " +
+                    else "Online and Groq send your voice away, and falls back to Whisper (if downloaded), then Android. " +
                         "Not used for \"Hey Skynomad\", sign-ins, payments or blocked apps.",
                     color = SkydiveMuted,
                     fontSize = 12.sp
                 )
+            }
+        }
+
+        item {
+            SettingsCard("Teach it how you speak", "Type a command, tap Record and say it. What gets misheard is remembered on this phone and corrected next time.") {
+                var phrase by rememberSaveable { mutableStateOf("open WhatsApp") }
+                OutlinedTextField(
+                    value = phrase,
+                    onValueChange = { phrase = it },
+                    label = { Text("Command") },
+                    singleLine = true,
+                    colors = fieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { if (phrase.isNotBlank()) onTeachWords(phrase.trim()) }) { Text("Record", color = SkydiveCyan) }
+                    TextButton(onClick = onForgetWords) { Text("Forget all", color = SkydiveMuted) }
+                }
+                Text(teachStatus, color = SkydiveText, fontSize = 13.sp)
+                Text("The recording is tried on each engine you have set up, so it goes to the online ones too.", color = SkydiveMuted, fontSize = 12.sp)
             }
         }
 

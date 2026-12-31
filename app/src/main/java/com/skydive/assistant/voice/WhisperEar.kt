@@ -11,6 +11,7 @@ import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
+import com.k2fsa.sherpa.onnx.Vad
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -95,12 +96,14 @@ class WhisperEar(context: Context) {
         /** When set, speech it rejects is never sent anywhere, and only "stop" is taken from it. */
         isUser: ((FloatArray) -> Boolean)? = null,
         onRejected: () -> Unit = {},
+        /** Noise cancelling; null records and sends the sound untouched. */
+        filter: NoiseFilter? = null,
         onText: (String?) -> Unit
     ) {
         val mine = ++turn
         Thread {
             val result = runCatching {
-                val samples = record(mine, onSpeech, onLevel)
+                val samples = record(mine, onSpeech, onLevel, filter?.detector())
                 if (mine != turn) return@Thread
                 if (samples.isEmpty()) "" else {
                     onThinking()
@@ -114,7 +117,8 @@ class WhisperEar(context: Context) {
                         return@runCatching said
                     }
                     // Online first when asked for; the phone's Whisper is the fallback.
-                    online?.invoke(samples) ?: if (ready()) transcribe(samples, language) else return@runCatching null
+                    val heard = filter?.clean(samples) ?: samples
+                    online?.invoke(heard) ?: if (ready()) transcribe(heard, language) else return@runCatching null
                 }
             }.getOrNull()
             if (mine == turn) onText(result)
@@ -123,7 +127,7 @@ class WhisperEar(context: Context) {
 
     // ponytail: loudness decides where speech starts and ends; use a voice-activity model if noisy rooms defeat it.
     @SuppressLint("MissingPermission")
-    private fun record(mine: Int, onSpeech: () -> Unit, onLevel: (Float) -> Unit): FloatArray {
+    private fun record(mine: Int, onSpeech: () -> Unit, onLevel: (Float) -> Unit, detector: Vad?): FloatArray {
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE))
         try {
@@ -141,7 +145,11 @@ class WhisperEar(context: Context) {
                 count++
                 val level = sqrt(chunk.take(n).sumOf { it.toDouble() * it } / n).toFloat()
                 floor = minOf(floor, level.coerceAtLeast(50f))
-                val loud = level > speechThreshold(floor, count)
+                // The speech detector ignores fans, traffic and knocks that loudness alone would take for talking.
+                val loud = if (detector == null) level > speechThreshold(floor, count) else {
+                    detector.acceptWaveform(FloatArray(n) { chunk[it] / 32768f })
+                    detector.isSpeechDetected()
+                }
                 onLevel((level / 4000f).coerceIn(0f, 1f))
                 kept.add(chunk.copyOf(n))
                 if (loud) {
@@ -165,7 +173,7 @@ class WhisperEar(context: Context) {
         }
     }
 
-    private fun transcribe(samples: FloatArray, language: String): String = synchronized(this) {
+    internal fun transcribe(samples: FloatArray, language: String): String = synchronized(this) {
         idle.used()
         if (recognizer == null || recognizerLanguage != language) {
             recognizer?.release()

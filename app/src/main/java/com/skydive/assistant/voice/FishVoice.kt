@@ -50,7 +50,7 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
     @Volatile private var finished: CountDownLatch? = null
     private val restingUntil = java.util.concurrent.ConcurrentHashMap<Voice, Long>()
 
-    private fun rested(voice: Voice) = System.currentTimeMillis() >= (restingUntil[voice] ?: 0L)
+    private fun rested(voice: Voice) = System.currentTimeMillis() >= (restingUntil[voice] ?: 0L) && !(voice == Voice.FISH && refusesReference)
 
     val busy get() = queued.get() > 0
 
@@ -61,7 +61,7 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
     }
 
     /** A sentence on its way: from the saved copy, or downloading already. */
-    private class Clip(val voice: Voice, val key: String, val saved: File, val sound: Arriving?, val call: Call?)
+    private class Clip(val voice: Voice, val key: String, val saved: File, val sound: Arriving?)
 
     private val calls = java.util.Collections.synchronizedList(mutableListOf<Call>())
     private val media by lazy { MediaPlayer() }
@@ -92,38 +92,61 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
         val voices = Voice.entries.filter { after == null || it.ordinal > after.ordinal }
         for (voice in voices) {
             val saved = savedCopy(voice, text)
-            if (saved.isFile) return Clip(voice, key, saved, null, null)
+            if (saved.isFile && (voice != Voice.FISH || reference.isFile)) return Clip(voice, key, saved, null)
             if (rested(voice)) return download(voice, saved, text, key, mine)
         }
         return null
     }
 
-    private fun download(voice: Voice, saved: File, text: String, key: String, mine: Int): Clip {
+    private fun speech(voice: Voice, text: String, key: String): Call {
         val json = JSONObject().put("model", voice.model).put("input", text).put("response_format", voice.format)
-        val pinned = voice == Voice.FISH && reference.isFile && referenceText.isFile
-        // Fish picks a new voice for every request unless it is given one to copy: the first one heard.
-        if (pinned) json.put("input_references", JSONArray()
+        // Fish picks a new voice for every request unless it is given one to copy.
+        if (voice == Voice.FISH) json.put("input_references", JSONArray()
             .put(JSONObject().put("type", "input_audio").put("input_audio", JSONObject()
-                .put("data", "data:audio/mpeg;base64," + Base64.getEncoder().encodeToString(reference.readBytes()))))
-            .put(JSONObject().put("type", "text").put("text", referenceText.readText())))
+                .put("data", "data:audio/wav;base64," + Base64.getEncoder().encodeToString(reference.readBytes()))))
+            .put(JSONObject().put("type", "text").put("text", SAMPLE)))
         voice.speaker?.let { json.put("voice", it) }
         // Speech doesn't need more than this.
         if (voice == Voice.FISH) json.put("provider", JSONObject().put("options", JSONObject().put("fish-audio", JSONObject().put("mp3_bitrate", 64))))
-        val body = json.toString()
         val call = http.newCall(
             Request.Builder().url(url)
                 .header("Authorization", "Bearer ${key.trim()}")
-                .post(body.toRequestBody("application/json".toMediaType()))
+                .post(json.toString().toRequestBody("application/json".toMediaType()))
                 .build()
         )
         calls.add(call)
         Usage.spoke()
+        return call
+    }
+
+    /** One sentence in HeyGen's woman's voice, made once, for Fish to copy from then on. */
+    @Synchronized
+    private fun sample(key: String) {
+        if (reference.isFile) return
+        val call = speech(Voice.HEYGEN, SAMPLE, key)
+        try {
+            call.execute().use { response ->
+                check(response.isSuccessful && response.body!!.contentType()?.type == "audio")
+                reference.writeBytes(wav(response.body!!.bytes()))
+            }
+        } finally {
+            calls.remove(call)
+        }
+        File(context.filesDir, "voice_to_copy.mp3").delete()
+        File(context.filesDir, "voice_to_copy.txt").delete()
+    }
+
+    private fun download(voice: Voice, saved: File, text: String, key: String, mine: Int): Clip {
         val sound = Arriving()
         downloads.execute {
+            var call: Call? = null
             runCatching {
-                call.execute().use { response ->
-                    // It won't copy the voice after all: forget it rather than fail every time.
-                    if (pinned && response.code == 400) { refusesReference = true; forgetVoice() }
+                if (voice == Voice.FISH) sample(key)
+                check(mine == turn)
+                call = speech(voice, text, key)
+                call!!.execute().use { response ->
+                    // It won't copy the voice after all: its own would be a random one, so it isn't used.
+                    if (voice == Voice.FISH && response.code == 400) refusesReference = true
                     check(response.isSuccessful && response.body!!.contentType()?.type == "audio")
                     val source = response.body!!.byteStream()
                     val chunk = ByteArray(8192)
@@ -137,35 +160,24 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
                     if (raw != null && mine == turn) wav(raw.toByteArray()).let { sound.add(it, it.size) }
                 }
                 if (mine == turn) {
-                    if (voice == Voice.FISH && !pinned && !refusesReference && text.length >= 15 && maySend(text)) {
-                        reference.writeBytes(sound.all())
-                        referenceText.writeText(text)
-                    }
                     if (worthKeeping(text)) keep(savedCopy(voice, text), sound.all())
                 }
                 sound.end()
             }.onFailure {
-                android.util.Log.w("FishVoice", "${voice.name} download failed (pinned=$pinned): $it")
+                android.util.Log.w("FishVoice", "${voice.name} download failed: $it")
                 sound.fail()
             }
-            calls.remove(call)
+            call?.let { calls.remove(it) }
         }
-        return Clip(voice, key, saved, sound, call)
+        return Clip(voice, key, saved, sound)
     }
 
-    private val reference get() = File(context.filesDir, "voice_to_copy.mp3")
-    private val referenceText get() = File(context.filesDir, "voice_to_copy.txt")
+    private val reference get() = File(context.filesDir, "female_voice.wav")
     @Volatile private var refusesReference = false
 
     private fun savedCopy(voice: Voice, text: String): File {
         val who = if (voice == Voice.FISH && reference.isFile) reference.length().toString() else voice.speaker.orEmpty()
         return File(context.cacheDir, "voice/${hash(voice.model + who + text)}.mp3")
-    }
-
-    /** The next Fish reply brings a new voice, which is then kept. */
-    fun forgetVoice() {
-        reference.delete()
-        referenceText.delete()
     }
 
     private fun speakOne(text: String, first: Clip?, mine: Int) {
@@ -179,7 +191,6 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
                 last = if (sound == null) "saved" else clip.voice.name.lowercase()
                 return
             }
-            clip.call?.cancel()
             if (mine != turn) return
             // Offline or out of free requests: leave it alone for a while, and try the next voice.
             if (sound != null) restingUntil[clip.voice] = System.currentTimeMillis() + REST_MS else saved.delete()
@@ -257,6 +268,7 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
 
     companion object {
         const val URL = "https://openrouter.ai/api/v1/audio/speech"
+        const val SAMPLE = "Hello, I am Skynomad. Tell me what you would like me to do on your phone."
         private const val REST_MS = 120_000L
         /** No sound by now: the phone's voice says it instead. */
         private const val START_MS = 4_000L

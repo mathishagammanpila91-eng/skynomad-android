@@ -11,6 +11,7 @@ class SettingsRepository(context: Context) {
         context.getSharedPreferences("skydive_settings_v1", Context.MODE_PRIVATE)
 
     private val keys = ApiKeyStore(prefs)
+    private val groqKeys = ApiKeyStore(prefs, plain = "groq_key", encrypted = "groq_key_encrypted")
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<SkydiveSettings> = _settings.asStateFlow()
 
@@ -38,6 +39,9 @@ class SettingsRepository(context: Context) {
             alwaysShowCursor = prefs.getBoolean("always_show_cursor", true),
             provider = provider,
             apiKey = keys.read(),
+            groqKey = groqKeys.read(),
+            groq = prefs.getBoolean("groq", false),
+            noiseCancel = prefs.getBoolean("noise_cancel", true),
             baseUrl = prefs.getString("base_url", provider.defaultBaseUrl) ?: provider.defaultBaseUrl,
             modelName = prefs.getString("model_name", provider.defaultModel) ?: provider.defaultModel,
             keepLocalTranscript = prefs.getBoolean("keep_transcript", true),
@@ -85,8 +89,11 @@ class SettingsRepository(context: Context) {
             .putBoolean("fingerprint_send", next.fingerprintSend)
             .putBoolean("teach_once", next.teachOnce)
             .putBoolean("voice_lock", next.voiceLock)
+            .putBoolean("groq", next.groq)
+            .putBoolean("noise_cancel", next.noiseCancel)
             .apply()
         if (next.apiKey != before.apiKey) keys.write(next.apiKey)
+        if (next.groqKey != before.groqKey) groqKeys.write(next.groqKey)
     }
 
     fun resetMemory() {

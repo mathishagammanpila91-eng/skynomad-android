@@ -141,6 +141,10 @@ data class SkydiveSettings(
     val alwaysShowCursor: Boolean = true,
     val provider: AiProvider = AiProvider.OPENAI,
     val apiKey: String = "",
+    val groqKey: String = "",
+    /** Listen with Groq (needs its own free key). */
+    val groq: Boolean = false,
+    val noiseCancel: Boolean = true,
     val baseUrl: String = AiProvider.OPENAI.defaultBaseUrl,
     val modelName: String = AiProvider.OPENAI.defaultModel,
     val keepLocalTranscript: Boolean = true,
@@ -310,6 +314,8 @@ data class SessionUiState(
     val status: AgentStatus = AgentStatus.IDLE,
     val statusDetail: String = "Tap mic or type to steer your phone",
     val latestReply: String = "",
+    /** The last spoken command as it was written out, and by which engine. */
+    val heard: String = "",
     val activeTask: String = "",
     val pendingSafetyPrompt: SafetyPrompt? = null,
     val annotationCount: Int = 0,

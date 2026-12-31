@@ -57,6 +57,7 @@ class TestBridge : BroadcastReceiver() {
                 app.sessionManager.log("test", "heard=$words as=${ear.sentAs}")
             }.start()
             "voicecheck" -> Thread { voiceCheck(context) }.start()
+            "noisecheck" -> Thread { noiseCheck(context) }.start()
         }
         val state = app.sessionManager.state.value
         val a11y = SkydiveAccessibilityService.instance
@@ -86,6 +87,30 @@ class TestBridge : BroadcastReceiver() {
     }
 
     /** Loads the real voice model on the device. No speech here, so it only proves a sound matches itself. */
+    /** The noise models load on a real phone, hear speech in noise, and don't hear it in noise alone. */
+    private fun noiseCheck(context: Context) {
+        val filter = com.skydive.assistant.voice.NoiseFilter(context)
+        val bytes = context.assets.open("noisy_speech.wav").use { it.readBytes() }
+        val data = java.nio.ByteBuffer.wrap(bytes, 44, bytes.size - 44).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val speech = FloatArray(data.remaining()) { data.get(it) / 32768f }
+        fun hears(samples: FloatArray): Boolean {
+            val detector = filter.detector() ?: return false
+            var found = false
+            for (start in 0..samples.size - 1600 step 1600) {
+                detector.acceptWaveform(samples.copyOfRange(start, start + 1600))
+                found = found || detector.isSpeechDetected()
+            }
+            return found
+        }
+        val random = java.util.Random(1)
+        val hiss = FloatArray(48_000) { (random.nextGaussian() * 0.05).toFloat() }
+        val cleaned = filter.clean(speech)
+        val changed = !cleaned.contentEquals(speech)
+        File(context.filesDir, "noise_result.txt").writeText(
+            "loaded=${filter.detector() != null} speech=${hears(speech)} hiss=${hears(hiss)} cleaned=$changed kept=${hears(cleaned)}"
+        )
+    }
+
     private fun voiceCheck(context: Context) {
         val lock = SkydiveApp.instance.voiceController.lock
         val result = File(context.filesDir, "voice_result.txt")

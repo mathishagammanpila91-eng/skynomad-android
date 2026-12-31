@@ -48,27 +48,32 @@ object KeystoreCryptor : Cryptor {
 }
 
 /** The API key on disk: encrypted only. */
-class ApiKeyStore(private val prefs: SharedPreferences, private val cryptor: Cryptor = KeystoreCryptor) {
+class ApiKeyStore(
+    private val prefs: SharedPreferences,
+    private val cryptor: Cryptor = KeystoreCryptor,
+    private val plain: String = PLAIN,
+    private val encrypted: String = ENCRYPTED
+) {
 
     /** Reads the key, first moving a plain one from 1.6.0 and earlier across. */
     fun read(): String {
-        val plain = prefs.getString(PLAIN, null)
-        if (plain != null) {
+        val old = prefs.getString(plain, null)
+        if (old != null) {
             // The plain copy goes only once the encrypted one has been read back correctly.
-            if (plain.isEmpty()) prefs.edit().remove(PLAIN).commit() else write(plain)
-            return plain
+            if (old.isEmpty()) prefs.edit().remove(plain).commit() else write(old)
+            return old
         }
-        val stored = prefs.getString(ENCRYPTED, null) ?: return ""
+        val stored = prefs.getString(encrypted, null) ?: return ""
         return runCatching { cryptor.decrypt(stored) }.getOrDefault("")
     }
 
     fun write(key: String) {
         if (key.isEmpty()) {
-            prefs.edit().remove(ENCRYPTED).remove(PLAIN).commit()
+            prefs.edit().remove(encrypted).remove(plain).commit()
             return
         }
         val stored = runCatching { cryptor.encrypt(key).also { check(cryptor.decrypt(it) == key) } }.getOrNull() ?: return
-        if (prefs.edit().putString(ENCRYPTED, stored).commit()) prefs.edit().remove(PLAIN).commit()
+        if (prefs.edit().putString(encrypted, stored).commit()) prefs.edit().remove(plain).commit()
     }
 
     companion object {

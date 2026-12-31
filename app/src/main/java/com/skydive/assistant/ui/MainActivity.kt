@@ -111,6 +111,17 @@ class MainActivity : ComponentActivity() {
 
     private var whisperStatus by mutableStateOf("")
     private var voiceLockStatus by mutableStateOf("")
+    private var teachStatus by mutableStateOf("")
+
+    private fun teachWords(phrase: String) {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 41)
+            return
+        }
+        if (teachStatus.startsWith("Listening")) return
+        teachStatus = "Listening: say \"$phrase\""
+        SkydiveApp.instance.voiceController.teach(phrase) { teachStatus = it }
+    }
 
     private fun teachVoice() {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -358,6 +369,12 @@ class MainActivity : ComponentActivity() {
                                 onDownloadWhisper = { downloadWhisper() },
                                 voiceLockStatus = voiceLockStatus.ifEmpty { if (app.voiceController.lock.ready()) "Your voice is saved" else "Not set up" },
                                 onTeachVoice = { teachVoice() },
+                                teachStatus = teachStatus,
+                                onTeachWords = { teachWords(it) },
+                                onForgetWords = {
+                                    app.voiceController.taught.forget()
+                                    teachStatus = "Forgotten."
+                                },
                                 onRemoveWhisper = {
                                     app.voiceController.ear.remove()
                                     whisperStatus = ""

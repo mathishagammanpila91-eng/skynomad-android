@@ -1,5 +1,7 @@
 package com.skydive.assistant.agent
 
+import com.skydive.assistant.Names
+import com.skydive.assistant.voice.HeardWords
 import com.skydive.assistant.Usage
 import java.util.Locale
 import java.time.format.DateTimeFormatter
@@ -112,10 +114,31 @@ class SkydiveAgentEngine(
     internal class StepFailed(message: String, val tryAi: Boolean = true) : Exception(message)
 
     fun submitPrompt(prompt: String, fromVoice: Boolean = false) {
-        val clean = prompt.trim()
+        var clean = prompt.trim()
         if (clean.isEmpty()) return
+        if (!fromVoice) sessionManager.updateState { it.copy(heard = "") }
+        // Only a fresh command is repaired: never an answer, a sign-in or "stop".
+        if (fromVoice && safetyGate == null && questionGate == null && !waitingHandOver && !CommandParser.isStop(clean)) {
+            clean = voiceController.taught.apply(clean)
+            val apps = Names.apps(context).filter { !appRules.isBlocked(it.packageName) }.map { it.label }
+            HeardWords.openIntent(clean, apps)?.let { clean = it }
+            val idle = activeJob?.isActive != true && pausedTaskGoal.isNullOrBlank()
+            if (idle && CommandParser.parse(clean) == null && CommandParser.yesNo(clean) == null && library.shortcut(clean) == null) {
+                HeardWords.guess(clean, apps)?.let { return askIfMeant(clean, it) }
+            }
+        }
         handlePrompt(clean, fromVoice)
         // The mic stays on during tasks, so "stop" and corrections are always heard.
+        voiceController.resumeConversationIfActive()
+    }
+
+    /** Asked rather than guessed, and rather than sending half a sentence to the AI. */
+    private fun askIfMeant(said: String, app: String) {
+        sessionManager.log("user", said)
+        activeJob = mainScope.launch {
+            val yes = awaitSafetyApproval(SafetyPrompt(UUID.randomUUID().toString(), "Did you mean open $app?", "I heard \"$said\".", "Open $app"))
+            if (yes) handlePrompt("open $app", false) else finishIdle("Okay. Please say it again.")
+        }
         voiceController.resumeConversationIfActive()
     }
 

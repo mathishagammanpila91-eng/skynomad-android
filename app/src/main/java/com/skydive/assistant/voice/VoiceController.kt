@@ -67,6 +67,11 @@ class VoiceController(
 
     val ear = WhisperEar(context)
     private val fish = FishEar()
+    private val groq = GroqEar()
+    private val noise = NoiseFilter(context)
+    val taught = HeardWords.Memory(context.getSharedPreferences("skynomad_heard_v1", Context.MODE_PRIVATE))
+    /** Which engine wrote out the last phrase. */
+    @Volatile private var engine = "Android"
     val lock = VoiceLock(context)
     private val locked get() = settingsRepository.settings.value.voiceLock
     private var whisperFailed = false
@@ -83,7 +88,7 @@ class VoiceController(
         clearHeard()
         stayAwake()
         stopInternal(resetStatus = false)
-        sessionManager.updateState { it.copy(voiceAmplitude = 0f, partialTranscript = "") }
+        sessionManager.updateState { it.copy(voiceAmplitude = 0f, partialTranscript = "", heard = if (command.isEmpty() || SkydiveAccessibilityService.handsOff) "" else "\"$command\" ($engine)") }
         if (command.isNotEmpty()) onFinalCallback?.invoke(command)
     }
 
@@ -168,6 +173,7 @@ class VoiceController(
                 tts = TextToSpeech(context) { status ->
                     if (status == TextToSpeech.SUCCESS) {
                         tts?.language = Locale.getDefault()
+                        runCatching { femaleVoice()?.let { tts?.voice = it } }
                         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {
                                 isSpeaking = true
@@ -334,12 +340,12 @@ class VoiceController(
             loadNames()
 
             // On a weak signal Whisper, on the phone, is quicker than waiting for the upload.
-            val online = useFish() && !(ear.ready() && weakSignal())
+            val online = onlineEngine().let { it != null && !(ear.ready() && weakSignal()) }
             if (!standby && locked && !(lock.ready() && ear.ready())) {
                 voiceUnavailable("\"Only my voice\" is on, but Whisper or your voice print is missing. Type instead, or fix it in Settings.")
                 return@post
             }
-            if (!standby && (locked || online || (!whisperFailed && settingsRepository.settings.value.run { whisper || fishVoice } && ear.ready()))) {
+            if (!standby && (locked || online || (!whisperFailed && settingsRepository.settings.value.run { whisper || fishVoice || groq } && ear.ready()))) {
                 listenWithWhisper(online)
                 return@post
             }
@@ -473,6 +479,7 @@ class VoiceController(
                 override fun onResults(results: Bundle?) {
                     if (recognizer !== sr) return
                     failureCount = 0
+                    engine = "Android"
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull { standby && CommandParser.afterWakeWord(it) != null }
                         ?: VoiceMatch.best(matches.orEmpty(), names)
@@ -539,14 +546,23 @@ class VoiceController(
     }
 
     /**
-     * Whether this phrase may go to Fish Audio: switched on, with an OpenRouter key, and never while
-     * the user is signing in or paying, or has a "Don't allow" app open.
+     * The online engine this phrase may go to, or null: none switched on or keyed, or the user is
+     * signing in or paying, or has a "Don't allow" app open.
      */
-    private fun useFish(): Boolean {
+    private fun onlineEngine(): String? {
         val s = settingsRepository.settings.value
-        return s.fishVoice && s.apiKey.isNotBlank() && s.baseUrl.toHttpUrlOrNull()?.host == "openrouter.ai" && !fish.resting() &&
-            !SkydiveAccessibilityService.handsOff && SkydiveAccessibilityService.instance?.blockedApp() == null && online()
+        if (SkydiveAccessibilityService.handsOff || SkydiveAccessibilityService.instance?.blockedApp() != null || !online()) return null
+        return when {
+            s.groq && s.groqKey.isNotBlank() && !groq.resting() -> "Groq"
+            s.fishVoice && canFish() && !fish.resting() -> "Online"
+            else -> null
+        }
     }
+
+    private fun canFish() = settingsRepository.settings.value.let { it.apiKey.isNotBlank() && it.baseUrl.toHttpUrlOrNull()?.host == "openrouter.ai" }
+
+    /** App names to tell Groq about. Blocked apps are left out: which bank you use is nobody's business. */
+    private fun appHints(): List<String> = Names.apps(context).filter { !SkydiveApp.instance.appRules.isBlocked(it.packageName) }.map { it.label }
 
     private fun online(): Boolean {
         val network = context.getSystemService(ConnectivityManager::class.java)
@@ -567,15 +583,50 @@ class VoiceController(
     }
 
     /** One sentence for teaching the owner's voice. [done] gets an empty array if nothing was heard. */
-    fun recordSample(done: (FloatArray) -> Unit) {
+    fun recordSample(filtered: Boolean = false, done: (FloatArray) -> Unit) {
         stopConversation()
         var heard = FloatArray(0)
-        ear.listen("en", onSpeech = {}, onLevel = {}, onThinking = {}, online = { heard = it; "" }) { mainHandler.post { done(heard) } }
+        ear.listen("en", onSpeech = {}, onLevel = {}, onThinking = {}, online = { heard = it; "" }, filter = noise.takeIf { filtered }) { mainHandler.post { done(heard) } }
+    }
+
+    /**
+     * The user says [meant]. Every engine that can take a recording writes it out, what each got
+     * wrong is remembered, and [done] gets a line about each.
+     */
+    fun teach(meant: String, done: (String) -> Unit) {
+        recordSample(filtered = settingsRepository.settings.value.noiseCancel) { samples ->
+            if (samples.isEmpty()) return@recordSample done("I didn't hear anything. Try again.")
+            Thread {
+                val s = settingsRepository.settings.value
+                val language = language()
+                val apps = Names.apps(context).map { it.label }
+                val heard = buildList {
+                    if (canFish()) add("Online" to fish.transcribe(samples, s.apiKey))
+                    if (s.groqKey.isNotBlank()) add("Groq" to groq.transcribe(samples, s.groqKey, language, appHints()))
+                    if (ear.ready()) add("On phone" to runCatching { ear.transcribe(samples, language) }.getOrNull())
+                }
+                val lines = heard.map { (name, text) ->
+                    when {
+                        text == null -> "$name: no answer"
+                        HeardWords.norm(text) == HeardWords.norm(meant) -> "$name: got it right"
+                        taught.learn(text, meant, apps) -> "$name: heard \"$text\". Remembered."
+                        else -> "$name: heard \"$text\". Not remembered, as it could mean something else."
+                    }
+                }
+                mainHandler.post { done(if (lines.isEmpty()) "Set up an online or on-phone engine first. Android's can't be tested this way." else lines.joinToString("\n")) }
+            }.start()
+        }
+    }
+
+    private fun language(): String {
+        val chosen = settingsRepository.settings.value.voiceLanguage.takeUnless { it.startsWith("si") }.orEmpty()
+        return chosen.ifEmpty { Locale.getDefault().toLanguageTag() }.substringBefore('-')
     }
 
     private fun listenWithWhisper(online: Boolean) {
-        val chosen = settingsRepository.settings.value.voiceLanguage.takeUnless { it.startsWith("si") }.orEmpty()
-        val language = chosen.ifEmpty { Locale.getDefault().toLanguageTag() }.substringBefore('-')
+        val language = language()
+        val use = if (online) onlineEngine() else null
+        engine = "On phone"
         sessionManager.updateState { it.copy(isListening = true, partialTranscript = heard) }
         showVoiceStatus(if (heard.isEmpty()) "Listening… speak naturally" else "Go on, I'm listening…")
         ear.listen(
@@ -587,9 +638,12 @@ class VoiceController(
             },
             onLevel = { level -> sessionManager.updateState { it.copy(voiceAmplitude = level) } },
             onThinking = { mainHandler.post { showVoiceStatus("Working out the words…") } },
-            online = if (!online) null else { samples ->
+            filter = noise.takeIf { settingsRepository.settings.value.noiseCancel },
+            online = if (use == null) null else { samples ->
                 // Asked again: a sign-in screen may have appeared while the user was speaking.
-                if (SkydiveAccessibilityService.handsOff) null else {
+                if (SkydiveAccessibilityService.handsOff) null else if (use == "Groq") {
+                    groq.transcribe(samples, settingsRepository.settings.value.groqKey, language, appHints())?.also { engine = use }
+                } else {
                     val key = settingsRepository.settings.value.apiKey
                     fish.transcribe(samples, key) ?: if (!fish.lostConnection || ear.ready()) null else {
                         // No Whisper to take over: hold the recording a moment and send it again,
@@ -597,7 +651,7 @@ class VoiceController(
                         mainHandler.post { showVoiceStatus("Connection dropped · trying again") }
                         Thread.sleep(2_000L)
                         if (SkydiveAccessibilityService.handsOff) null else fish.transcribe(samples, key)
-                    }
+                    }.also { if (it != null) engine = use }
                 }
             },
             isUser = if (locked) lock::isOwner else null,
@@ -627,6 +681,10 @@ class VoiceController(
             }
         )
     }
+
+    private fun femaleVoice() = tts?.voices
+        ?.filter { it.locale.language == Locale.getDefault().language && !it.isNetworkConnectionRequired && isFemaleVoice(it.name) }
+        ?.minByOrNull { if (it.locale.country == Locale.getDefault().country) 0 else 1 }
 
     private fun loadNames() {
         if (System.currentTimeMillis() - namesLoadedAt < 600_000L) return
@@ -662,8 +720,6 @@ class VoiceController(
             }
         }
     }
-
-    fun newVoice() = fishVoiceOut.forgetVoice()
 
     val fishVoiceOut = FishVoice(context) { text, stillWanted -> speakOnPhoneAndWait(text, stillWanted) }
     private val privateText = java.util.Collections.synchronizedList(mutableListOf<String>())
@@ -766,3 +822,7 @@ class VoiceController(
 
 /** Android's own estimate of the connection. An upload speed of 0 means it doesn't know. */
 internal fun isWeak(validated: Boolean, upKbps: Int) = !validated || upKbps in 1..255
+
+/** Android doesn't say which voices are women's, so this goes by the names Google and Samsung give them. */
+internal fun isFemaleVoice(name: String) =
+    Regex("female|SMTf|-x-(sfg|tpc|tpf|iob|iog|gba|gbc|gbg|fis|ena|enc|aua|auc)\\b").containsMatchIn(name)

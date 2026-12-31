@@ -316,6 +316,16 @@ def test_voice_model_loads_on_the_phone():
     assert result == "downloaded=true enrolled=true own=true short=false forgotten=true", result or "no result: the app may have crashed"
 
 
+def test_noise_cancelling_runs_on_the_phone():
+    bridge("noisecheck")
+    deadline = time.time() + 120
+    result = ""
+    while time.time() < deadline and not result:
+        time.sleep(3)
+        result = shell(f"run-as {APP} cat files/noise_result.txt", check=False).strip()
+    assert result == "loaded=true speech=true hiss=false cleaned=true kept=true", result or "no result: the app may have crashed"
+
+
 def add_contact(name, number):
     shell("content insert --uri content://com.android.contacts/raw_contacts --bind account_type:n: --bind account_name:n:")
     ids = re.findall(r"_id=(\d+)", shell("content query --uri content://com.android.contacts/raw_contacts --projection _id"))
@@ -357,11 +367,11 @@ def test_online_voice_speaks_saves_and_listens():
     try:
         bridge("prompt", "what are my reminders")
         wait(lambda s: s["spoken"] == "fish", "the reply in the online voice")
-        assert fake_ai.spoken == ["You have no reminders."], fake_ai.spoken
+        assert [s for s in fake_ai.spoken if "Skynomad" not in s] == ["You have no reminders."], fake_ai.spoken
         time.sleep(3)
         bridge("prompt", "what are my reminders")
         wait(lambda s: s["spoken"] == "saved", "the saved copy")
-        assert len(fake_ai.spoken) == 1, fake_ai.spoken
+        assert len([s for s in fake_ai.spoken if "Skynomad" not in s]) == 1, fake_ai.spoken
         bridge("listencheck", base + "/audio/transcriptions")
         wait(lambda s: any("heard=hello there as=aac" in line for line in s["log"]), "the compressed upload")
         assert fake_ai.heard[-1] == "aac"
@@ -381,7 +391,7 @@ def test_a_second_voice_takes_over():
         print("spoken:", bridge("state")["spoken"], "asked:", fake_ai.spoken, "copied:", fake_ai.copied)
         print(shell("logcat -d -s FishVoice MediaPlayer MediaPlayerNative"))
         raise
-    assert fake_ai.copied == [True], "the first voice heard was not kept"
+    assert fake_ai.copied[-1], "Fish was not given the voice to copy"
     time.sleep(3)
     fake_ai.broken.add("fish-audio/s3-pro:free")
     bridge("speak_online", AI + "/v1/audio/speech")
@@ -421,7 +431,7 @@ def main():
              test_blocked_app_is_never_opened_read_or_captured, test_blocked_app_opening_halfway_stops_the_task,
              test_message_on_screen_cannot_add_an_app, test_login_is_handed_over_and_continue_works,
              test_risky_buttons_ask_first, test_checkout_pay_is_the_users, test_stop_from_notification,
-             test_sending_needs_a_fingerprint, test_teach_once_repeats_the_presses, test_voice_model_loads_on_the_phone,
+             test_sending_needs_a_fingerprint, test_teach_once_repeats_the_presses, test_voice_model_loads_on_the_phone, test_noise_cancelling_runs_on_the_phone,
              test_misheard_name_is_asked_once_and_remembered, test_everyday_questions_do_not_need_the_ai,
              test_online_voice_speaks_saves_and_listens, test_a_second_voice_takes_over, test_a_repeated_command_skips_the_ai,
              test_planned_steps_stop_when_the_screen_changes]

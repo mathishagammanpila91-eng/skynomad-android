@@ -448,7 +448,7 @@ class FloatingHudView(
             state.isListening && state.partialTranscript.isNotBlank() -> Pair("Listening", state.partialTranscript)
             state.pendingSafetyPrompt != null -> null
             state.status == AgentStatus.PAUSED_BY_USER -> null
-            state.latestReply.isNotBlank() -> Pair("Skynomad · ${state.status.label}", state.latestReply)
+            state.latestReply.isNotBlank() -> Pair("Skynomad · ${state.status.label}", (if (state.heard.isBlank()) "" else "I heard ${state.heard}\n") + state.latestReply)
             state.status != AgentStatus.IDLE && state.statusDetail.isNotBlank() -> Pair(state.status.label, state.statusDetail)
             else -> null
         }
