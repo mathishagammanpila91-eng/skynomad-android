@@ -372,6 +372,9 @@ def test_voice_button_starts_listening():
     state = wait(lambda s: s["talking"] or "oice" in s["reply"], "the microphone to open")
     print("    ", "listening" if state["talking"] else state["reply"])
     bridge("hush")
+    # Leave nothing listening: a session left open put its card over the next tests' buttons.
+    bridge("prompt", "stop listening")
+    wait(lambda s: not s["talking"], "listening to stop")
 
 
 def add_contact(name, number):
