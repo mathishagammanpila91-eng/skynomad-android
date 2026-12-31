@@ -33,7 +33,12 @@ object Azure {
 
     fun ssml(text: String): String {
         val sinhala = text.any { it.code in 0xD80..0xDFF }
-        val (language, voice) = if (sinhala) "si-LK" to "si-LK-ThiliniNeural" else "en-US" to "en-US-JennyNeural"
+        val tamil = text.any { it.code in 0xB80..0xBFF }
+        val (language, voice) = when {
+            sinhala -> "si-LK" to "si-LK-ThiliniNeural"
+            tamil -> "ta-LK" to "ta-LK-SaranyaNeural"
+            else -> "en-US" to "en-US-JennyNeural"
+        }
         val safe = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         return "<speak version='1.0' xml:lang='$language'><voice name='$voice'>$safe</voice></speak>"
     }

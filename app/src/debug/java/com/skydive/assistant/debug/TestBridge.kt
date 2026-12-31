@@ -13,6 +13,7 @@ import com.skydive.assistant.safety.AppRule
 import com.skydive.assistant.service.NotificationReader
 import com.skydive.assistant.service.SkydiveAccessibilityService
 import com.skydive.assistant.service.TaskNotifier
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -68,6 +69,10 @@ class TestBridge : BroadcastReceiver() {
             "voicecheck" -> Thread { voiceCheck(context) }.start()
             "noisecheck" -> Thread { noiseCheck(context) }.start()
             "pipercheck" -> Thread { piperCheck(context) }.start()
+            "interpretcheck" -> kotlinx.coroutines.MainScope().launch {
+                val result = com.skydive.assistant.ui.InterpreterActivity.translateWith(arg, "English", "French")
+                app.sessionManager.log("test", "translated=${result.getOrElse { "failed: $it" }}")
+            }
             "modelcheck" -> Thread { modelCheck(context) }.start()
             "hush" -> app.voiceController.stopConversation()
         }

@@ -114,6 +114,14 @@ fun HomeScreen(
             )
         }
 
+        item {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            OutlinedButton(
+                onClick = { context.startActivity(InterpreterActivity.intent(context, "")) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Interpreter: talk with someone in another language") }
+        }
+
         // Permissions Setup Checklist
         item {
             SectionTitle("Setup Permissions", "Required for full screen & mouse control")

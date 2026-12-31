@@ -101,6 +101,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.InterpreterActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Skydive" />
+
         <!-- Accessibility Service: reads UI tree, dispatches mouse-guided taps/swipes/typing,
              hosts TYPE_ACCESSIBILITY_OVERLAY for cursor, annotations & floating HUD -->
         <service
