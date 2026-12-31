@@ -60,6 +60,7 @@ class OverlayController(
     private var cbSubmitPrompt: (String) -> Unit = {}
     private var cbToggleMic: () -> Unit = {}
     private var cbStopTask: () -> Unit = {}
+    private var cbAskScreen: () -> Unit = {}
     private var cbClearAnnotations: () -> Unit = {}
     private var cbApproveSafety: () -> Unit = {}
     private var cbCancelSafety: () -> Unit = {}
@@ -72,6 +73,7 @@ class OverlayController(
         onSubmitPrompt: (String) -> Unit,
         onToggleMic: () -> Unit,
         onStopTask: () -> Unit,
+        onAskScreen: () -> Unit,
         onClearAnnotations: () -> Unit,
         onApproveSafety: () -> Unit,
         onCancelSafety: () -> Unit,
@@ -83,6 +85,7 @@ class OverlayController(
         cbSubmitPrompt = onSubmitPrompt
         cbToggleMic = onToggleMic
         cbStopTask = onStopTask
+        cbAskScreen = onAskScreen
         cbClearAnnotations = onClearAnnotations
         cbApproveSafety = onApproveSafety
         cbCancelSafety = onCancelSafety
@@ -160,6 +163,7 @@ class OverlayController(
                 onSubmitPrompt = cbSubmitPrompt,
                 onToggleMic = cbToggleMic,
                 onStopTask = cbStopTask,
+                onAskScreen = cbAskScreen,
                 onClearAnnotations = cbClearAnnotations,
                 onApproveSafety = cbApproveSafety,
                 onCancelSafety = cbCancelSafety,

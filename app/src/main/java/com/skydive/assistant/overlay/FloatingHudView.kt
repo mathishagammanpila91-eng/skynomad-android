@@ -46,6 +46,7 @@ class FloatingHudView(
     private val onSubmitPrompt: (String) -> Unit,
     private val onToggleMic: () -> Unit,
     private val onStopTask: () -> Unit,
+    private val onAskScreen: () -> Unit,
     private val onClearAnnotations: () -> Unit,
     private val onApproveSafety: () -> Unit,
     private val onCancelSafety: () -> Unit,
@@ -147,6 +148,10 @@ class FloatingHudView(
             setOnClickListener { onStopTask() }
         }
 
+        val askBtn = makeIconBtn("?", "Ask about this screen").apply {
+            setOnClickListener { onAskScreen() }
+        }
+
         minBtn = makeIconBtn("—", "Minimize").apply {
             setOnClickListener { onMinimizeToggle() }
         }
@@ -162,6 +167,7 @@ class FloatingHudView(
         pillBar.addView(typeToggleBtn)
         pillBar.addView(clearBtn)
         pillBar.addView(stopBtn)
+        pillBar.addView(askBtn)
         pillBar.addView(minBtn)
         pillBar.addView(closeBtn)
 

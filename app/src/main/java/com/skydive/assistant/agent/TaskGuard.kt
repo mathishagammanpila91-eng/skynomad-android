@@ -97,7 +97,7 @@ internal suspend fun SkydiveAgentEngine.beforeAction(action: AgentAction) {
     currentCoroutineContext().ensureActive()
     when {
         action.touchesScreen() -> beforeTouch()
-        action is AgentAction.Summarise || (action is AgentAction.Translate && action.text.isBlank()) -> beforeTouch()
+        action is AgentAction.Summarise || action is AgentAction.AskScreen || (action is AgentAction.Translate && action.text.isBlank()) -> beforeTouch()
         action is AgentAction.GlobalNav && !action.kind.equals("home", true) ->
             SkydiveAccessibilityService.instance?.blockedApp()?.let { throw Halt(blockedMessage(it)) }
         action is AgentAction.OpenApp -> openCheck(packageFor(action.query))

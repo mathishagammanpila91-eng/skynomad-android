@@ -196,6 +196,17 @@ internal suspend fun SkydiveAgentEngine.runSkill(action: AgentAction, speed: Act
             val text = screenText()
             report(ask(speakStart = true, system = "Summarise the text the user gives you in at most four short sentences, for listening. For a chat, say who wants what and anything that needs an answer. $CONTENT_RULE", text = text))
         }
+        is AgentAction.AskScreen -> {
+            val question = action.question.ifBlank { askUser("What would you like to know about this screen?") }
+            if (CommandParser.yesNo(question) == false) {
+                report("Okay.")
+            } else {
+                // The answer took a moment: check the screen again before reading it.
+                beforeTouch()
+                val text = screenText(pages = 1)
+                report(ask(speakStart = true, system = "Answer the user's question about what is on their phone screen, briefly, as it will be read aloud. If they ask how to reply, suggest the wording; you cannot send or press anything. $CONTENT_RULE", text = "Question: $question\n\nText on the screen:\n$text"))
+            }
+        }
         is AgentAction.Translate -> {
             val text = action.text.ifBlank { screenText(pages = 1) }
             report(ask(speakStart = true, system = "Translate the text the user gives you into ${action.language}. Skip menu words, buttons and times. Answer with the translation only. $CONTENT_RULE", text = text))

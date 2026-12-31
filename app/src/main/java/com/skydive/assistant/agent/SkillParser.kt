@@ -267,8 +267,13 @@ object SkillParser {
     private const val LANG = """(english|tamil|hindi|french|german|spanish|italian|portuguese|russian|chinese|japanese|korean|arabic|urdu|bengali|dutch|malay|thai|turkish)"""
     private val translate = rx("""^translate\s+(.*?)\s*(?:\b(?:in)?to\s+$LANG)?$""")
     private val screenRx = rx(SCREEN)
+    private val askAbout = rx("""^(?:ask\s+(?:me\s+)?)?about\s+(?:this|the)\s+(?:screen|page)(?:\s*[:,.]?\s+(.+))?$""")
+    // Questions that only make sense with something to look at; the whole sentence is the question.
+    private val aboutScreen = rx("""^(?:(?:how|what)\s+(?:should|would|can|do)\s+i\s+(?:reply|respond|answer|say\s+back)(?:\s+to\s+(?:this|that|him|her|them)(?:\s+(?:message|email|one))?)?|what\s+does\s+(?:this|that)(?:\s+(?:screen|page|message|email))?\s+mean|explain\s+(?:this|that)(?:\s+(?:screen|page|message|email))?(?:\s+to\s+me)?)\??$""")
 
     private fun ai(raw: String): AgentAction? {
+        askAbout.find(raw)?.let { return AgentAction.AskScreen(it.groupValues[1].clean()) }
+        if (aboutScreen.matches(raw)) return AgentAction.AskScreen(raw)
         if (summarise.matches(raw)) return AgentAction.Summarise
         val g = translate.find("$raw ".trimEnd().let { if (it.equals("translate", true)) "translate this" else it })?.groupValues ?: return null
         val lang = g[2].ifBlank { "English" }.replaceFirstChar { it.uppercase() }

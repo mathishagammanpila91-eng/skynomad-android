@@ -28,6 +28,8 @@ Optional, each off until you switch it on in Settings:
 - **Hearing you**: noise cancelling and speech detection run on the phone (Silero VAD and GTCRN, both MIT-licensed). The bubble shows what it heard. *Teach it how you speak* in Settings remembers your mishearings. Listen with Fish Audio, Groq, Azure or Google Cloud (your own keys; Google needs billing switched on), Whisper on the phone, or Android.
 - **A woman's voice** for replies: Fish Audio or HeyGen online, Azure or Google Cloud with your own key, or Piper, built into the app for offline use.
 - **English accent**: speech is always heard as English. Azure, Google and Android need an accent, which is British unless you choose American under Settings, Voice. Online, Groq and the phone's Whisper aren't told one, so both work there.
+- **Ask about this screen**: tap **?** on the floating bar, or say "ask about this screen", then ask. "How should I reply?" and "what does this mean?" work too. It reads the page in front and answers; it never sends or presses anything. The same rules as for reading a screen apply, so blocked apps and sign-ins stay unread.
+- **Keeps listening while it writes**: if you carry on talking while your words are being written out, the rest is added.
 - **Words appear as you speak** (English), from a small model inside the app. It is a preview only and can be rough; the command still comes from your chosen engine.
 - **Talk over it**: "stop" or "Hey Skynomad" cuts a reply short and opens the microphone. It doesn't approve or stop anything by itself. Echo cancelling varies between phones.
 - **Built-in wake word** (off by default): uses less battery than Android's recognizer but misses more often. Either listener now pauses while the phone is face down or in your pocket.

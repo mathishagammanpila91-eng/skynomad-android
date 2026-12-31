@@ -114,6 +114,13 @@ class SkydiveApp : Application() {
             onSubmitPrompt = { prompt -> agentEngine.submitPrompt(prompt) },
             onToggleMic = { voiceController.toggleListening { finalText -> agentEngine.submitPrompt(finalText, fromVoice = true) } },
             onStopTask = { agentEngine.stopCurrentTask(userInitiated = true) },
+            onAskScreen = {
+                // Open the mic first, so the question can simply be spoken.
+                if (!sessionManager.state.value.isConversationActive) {
+                    voiceController.toggleListening { finalText -> agentEngine.submitPrompt(finalText, fromVoice = true) }
+                }
+                agentEngine.submitPrompt("ask about this screen")
+            },
             onClearAnnotations = {
                 sessionManager.clearAnnotations()
                 overlayController.hideSafetyPrompt()

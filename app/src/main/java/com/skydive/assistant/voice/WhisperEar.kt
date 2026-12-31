@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.util.concurrent.FutureTask
 import kotlin.math.sqrt
 
 /** Speech recognition with Whisper small, on the phone. The model is downloaded once from Settings. */
@@ -104,23 +105,34 @@ class WhisperEar(context: Context) {
     ) {
         val mine = ++turn
         Thread {
+            /** One stretch of speech written out, or [Written.Stranger] when it isn't the owner's voice. */
+            fun write(samples: FloatArray): Written {
+                if (isUser != null && !isUser(samples)) {
+                    // Anyone may stop a task.
+                    val said = if (ready()) transcribe(samples, language) else null
+                    return if (said != null && CommandParser.isStop(said)) Written.Words(said) else Written.Stranger
+                }
+                // Online first when asked for; the phone's Whisper is the fallback.
+                val heard = filter?.clean(samples) ?: samples
+                return Written.Words(online?.invoke(heard) ?: if (ready()) transcribe(heard, language) else null)
+            }
+
             val result = runCatching {
                 val samples = record(mine, onSpeech, onLevel, filter?.detector(), onChunk)
                 if (mine != turn) return@Thread
                 if (samples.isEmpty()) "" else {
                     onThinking()
-                    if (isUser != null && !isUser(samples)) {
-                        // Anyone may stop a task.
-                        val said = if (ready()) transcribe(samples, language) else null
-                        if (said == null || !CommandParser.isStop(said)) {
-                            if (mine == turn) onRejected()
-                            return@Thread
-                        }
-                        return@runCatching said
+                    val pieces = keepListening(samples, ::write) { written ->
+                        if (mine != turn) FloatArray(0) else record(mine, onSpeech, onLevel, filter?.detector(), onChunk, written)
                     }
-                    // Online first when asked for; the phone's Whisper is the fallback.
-                    val heard = filter?.clean(samples) ?: samples
-                    online?.invoke(heard) ?: if (ready()) transcribe(heard, language) else return@runCatching null
+                    if (mine != turn) return@Thread
+                    if (pieces.first() == Written.Stranger) {
+                        onRejected()
+                        return@Thread
+                    }
+                    // Half a command is worse than none: if any part failed, say it failed.
+                    val words = pieces.filterIsInstance<Written.Words>().map { it.text }
+                    if (words.any { it == null }) null else words.filterNotNull().filter { it.isNotBlank() }.joinToString(" ")
                 }
             }.getOrNull()
             if (mine == turn) onText(result)
@@ -129,7 +141,11 @@ class WhisperEar(context: Context) {
 
     // ponytail: loudness decides where speech starts and ends; use a voice-activity model if noisy rooms defeat it.
     @SuppressLint("MissingPermission")
-    private fun record(mine: Int, onSpeech: () -> Unit, onLevel: (Float) -> Unit, detector: Vad?, onChunk: ((FloatArray) -> Unit)? = null): FloatArray {
+    private fun record(
+        mine: Int, onSpeech: () -> Unit, onLevel: (Float) -> Unit, detector: Vad?, onChunk: ((FloatArray) -> Unit)? = null,
+        /** While waiting for more speech: stops the wait once this is true. */
+        enough: () -> Boolean = { false }
+    ): FloatArray {
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE * 4))
         try {
@@ -164,7 +180,7 @@ class WhisperEar(context: Context) {
                     if (++quiet >= if (detector == null) QUIET_BY_LOUDNESS else QUIET_BY_DETECTOR) break
                 } else {
                     if (kept.size > 4) kept.removeAt(0) // a little lead-in so the first sound isn't cut
-                    if (count >= 80) break
+                    if (count >= 80 || enough()) break
                 }
             }
             if (!speaking) return FloatArray(0)
@@ -219,3 +235,29 @@ class WhisperEar(context: Context) {
  */
 internal fun speechThreshold(floor: Float, tenths: Int): Float =
     maxOf((if (tenths <= 30) minOf(floor, 300f) else floor) * 3f, 400f)
+
+/** What one stretch of speech came to. A null [Words.text] means writing it out failed. */
+internal sealed interface Written {
+    data class Words(val text: String?) : Written
+    data object Stranger : Written
+}
+
+/**
+ * Writing out takes a moment, and people often carry on talking in it. So the microphone stays open
+ * until the words are back, and whatever else was said is written out too, in order.
+ * [listenMore] records until speech ends, or gives nothing once its argument is true.
+ */
+internal fun <T> keepListening(first: FloatArray, write: (FloatArray) -> T, listenMore: (written: () -> Boolean) -> FloatArray): List<T> {
+    val tasks = ArrayList<FutureTask<T>>()
+    var samples = first
+    while (samples.isNotEmpty()) {
+        val piece = samples
+        val task = FutureTask { write(piece) }
+        Thread(task).start()
+        tasks.add(task)
+        // A television in the room must not keep this going for ever.
+        if (tasks.size > 2) break
+        samples = listenMore { task.isDone }
+    }
+    return tasks.map { it.get() }
+}
