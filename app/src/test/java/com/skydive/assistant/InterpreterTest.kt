@@ -15,6 +15,11 @@ class InterpreterTest {
         assertEquals(AgentAction.Interpret("Tamil"), CommandParser.parse("translate between English and Tamil"))
     }
 
+    @Test fun aLongSpokenCommandIsUnderstood() {
+        val heard = "go to YouTube and search for Rihanna's video Umbrella"
+        assertEquals(AgentAction.YouTube("Rihanna's video Umbrella", false), CommandParser.parse(heard))
+    }
+
     @Test fun translatingTheScreenStillWorks() {
         assertTrue(CommandParser.parse("translate this to Tamil") is AgentAction.Translate)
         assertNull(Interpreter.request("open the interpreter's email"))

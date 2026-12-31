@@ -141,7 +141,7 @@ class WhisperEar(context: Context) {
             var speaking = false
             var quiet = 0
             var count = 0
-            while (mine == turn && count < 200) { // 20 seconds at most
+            while (mine == turn && count < 300) { // 30 seconds at most
                 val n = mic.read(chunk, 0, chunk.size)
                 check(n > 0)
                 count++
@@ -159,8 +159,9 @@ class WhisperEar(context: Context) {
                     if (!speaking) { speaking = true; onSpeech() }
                     quiet = 0
                 } else if (speaking) {
-                    // The speech detector is sure sooner than loudness is that the sentence has ended.
-                    if (++quiet >= if (detector == null) 9 else 7) break
+                    // People pause in the middle of a sentence ("go to YouTube… and search for…").
+                    // The speech detector is sure sooner than loudness is that they have stopped.
+                    if (++quiet >= if (detector == null) QUIET_BY_LOUDNESS else QUIET_BY_DETECTOR) break
                 } else {
                     if (kept.size > 4) kept.removeAt(0) // a little lead-in so the first sound isn't cut
                     if (count >= 80) break
@@ -203,7 +204,13 @@ class WhisperEar(context: Context) {
         }
     }
 
-    private companion object { const val RATE = 16_000 }
+    private companion object {
+        const val RATE = 16_000
+
+        /** Tenths of a second of quiet that end a recording. */
+        const val QUIET_BY_DETECTOR = 14
+        const val QUIET_BY_LOUDNESS = 16
+    }
 }
 
 /**

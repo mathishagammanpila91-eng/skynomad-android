@@ -108,7 +108,7 @@ class VoiceController(
     }
 
     /** The recognizer ended a phrase. The user may only be pausing, so keep listening before acting on it. */
-    private fun onPhrase(spoken: String) {
+    private fun onPhrase(spoken: String, alreadyQuietMs: Long = 0L) {
         var text = spoken
         if (standby) {
             livePartial = ""
@@ -134,7 +134,8 @@ class VoiceController(
             return
         }
         sessionManager.updateState { it.copy(voiceAmplitude = 0f, partialTranscript = heard) }
-        submitAfter(CommandParser.pauseAllowanceMs(heard))
+        // A recording has already sat through some silence, so that much isn't waited for twice.
+        submitAfter((CommandParser.pauseAllowanceMs(heard) - alreadyQuietMs).coerceAtLeast(250L))
         startListeningInternal()
     }
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -569,14 +570,13 @@ class VoiceController(
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
 
-            // Sinhala was removed in 1.5: a phone that had it selected goes back to its own language.
-            val chosen = settingsRepository.settings.value.voiceLanguage.takeUnless { it.startsWith("si") }.orEmpty()
+            val chosen = Accent.tag(settingsRepository.settings.value.voiceLanguage)
             if (chosen != lastLanguage) {
                 lastLanguage = chosen
                 useDefaultLanguage = false
             }
             // "Hey Skynomad" is English whatever language the commands are in.
-            val language = if (standby) "en-US" else chosen.ifEmpty { Locale.getDefault().toLanguageTag() }
+            val language = if (standby) "en-US" else chosen
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
@@ -625,12 +625,12 @@ class VoiceController(
 
     private fun azureHears(samples: FloatArray): String? {
         val s = settingsRepository.settings.value
-        return azure.transcribe(samples, s.azureKey, s.azureRegion, s.voiceLanguage.ifEmpty { Locale.getDefault().toLanguageTag() })
+        return azure.transcribe(samples, s.azureKey, s.azureRegion, Accent.tag(s.voiceLanguage))
     }
 
     private fun googleHears(samples: FloatArray): String? {
         val s = settingsRepository.settings.value
-        return google.transcribe(samples, s.googleKey, s.voiceLanguage.ifEmpty { Locale.getDefault().toLanguageTag() }, appHints())
+        return google.transcribe(samples, s.googleKey, Accent.tag(s.voiceLanguage), appHints())
     }
 
     private fun canFish() = settingsRepository.settings.value.let { it.apiKey.isNotBlank() && it.baseUrl.toHttpUrlOrNull()?.host == "openrouter.ai" }
@@ -694,10 +694,7 @@ class VoiceController(
         }
     }
 
-    private fun language(): String {
-        val chosen = settingsRepository.settings.value.voiceLanguage.takeUnless { it.startsWith("si") }.orEmpty()
-        return chosen.ifEmpty { Locale.getDefault().toLanguageTag() }.substringBefore('-')
-    }
+    private fun language() = "en"
 
     private fun listenWithWhisper(online: Boolean) {
         val language = language()
@@ -767,7 +764,7 @@ class VoiceController(
                             if (!online) whisperFailed = true else showVoiceStatus("Online voice unavailable · please say that again")
                             scheduleRearm(300L)
                         }
-                        text.isNotEmpty() -> onPhrase(text)
+                        text.isNotEmpty() -> onPhrase(text, alreadyQuietMs = 1_000L)
                         heard.isNotEmpty() -> submitAfter(0L)
                         else -> scheduleRearm(100L)
                     }

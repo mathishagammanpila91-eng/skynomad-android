@@ -238,6 +238,12 @@ fun SettingsScreen(
                     listOf("Online", "Groq", "Azure", "Google", "On phone", "Android"),
                     if (settings.groq) 1 else if (settings.azure) 2 else if (settings.google) 3 else if (settings.fishVoice) 0 else if (settings.whisper) 4 else 5
                 ) { pick -> onUpdate { it.copy(fishVoice = pick == 0, groq = pick == 1, azure = pick == 2, google = pick == 3, whisper = pick == 4) } }
+                Text("Your English accent", color = SkydiveText, fontSize = 13.sp)
+                val accent = com.skydive.assistant.voice.Accent.tag(settings.voiceLanguage)
+                Choices(
+                    com.skydive.assistant.voice.Accent.choices.map { it.first },
+                    com.skydive.assistant.voice.Accent.choices.indexOfFirst { it.second == accent }
+                ) { pick -> onUpdate { it.copy(voiceLanguage = com.skydive.assistant.voice.Accent.choices[pick].second) } }
                 if (settings.google) Text("Your voice and your app names (not blocked apps, not contacts) go to Google.", color = SkydiveMuted, fontSize = 12.sp)
                 if (settings.azure) Text("Your voice goes to Microsoft. The free plan can't be told your app names.", color = SkydiveMuted, fontSize = 12.sp)
                 if (settings.groq) {
