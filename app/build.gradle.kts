@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -13,7 +14,38 @@ val signingFile = Properties().apply {
 }.getProperty("skynomad.signing") ?: System.getenv("SKYNOMAD_SIGNING")
 val signingProps = signingFile?.let { path -> Properties().apply { file(path).inputStream().use { load(it) } } }
 
+// The on-phone voice (Piper, US English, female, trained on the public-domain LJ Speech recordings).
+// It is fetched at build time, checked, and put inside the app, so the repository stays small.
+val piperName = "vits-piper-en_US-ljspeech-medium-int8"
+val piperArchive = layout.buildDirectory.file("piper/$piperName.tar.bz2")
+val piperAssets = layout.buildDirectory.dir("piper/assets")
+val fetchPiper by tasks.registering {
+    val out = piperArchive
+    val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$piperName.tar.bz2"
+    val wanted = "24dc3bd77dd48c291e52c297878d3437c9492f245d823d7f6a06c4bbb67f4b6b"
+    outputs.file(out)
+    doLast {
+        val file = out.get().asFile.apply { parentFile.mkdirs() }
+        uri(url).toURL().openStream().use { input -> file.outputStream().use { input.copyTo(it) } }
+        val got = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+        check(got == wanted) { "The Piper voice download doesn't match: $got" }
+    }
+}
+val unpackPiper by tasks.registering(Sync::class) {
+    dependsOn(fetchPiper)
+    from(tarTree(resources.bzip2(piperArchive.get().asFile))) {
+        // English is all this voice reads.
+        include("*/*.onnx", "*/tokens.txt", "*/espeak-ng-data/en_dict", "*/espeak-ng-data/phon*",
+            "*/espeak-ng-data/intonations", "*/espeak-ng-data/lang/gmw/en*", "*/espeak-ng-data/voices/**")
+        eachFile { relativePath = RelativePath(true, "piper", *relativePath.segments.drop(1).toTypedArray()) }
+        includeEmptyDirs = false
+    }
+    into(piperAssets)
+}
+tasks.named("preBuild") { dependsOn(unpackPiper) }
+
 android {
+    sourceSets["main"].assets.srcDir(piperAssets)
     namespace = "com.skydive.assistant"
     compileSdk = 35
     buildToolsVersion = "35.0.0"

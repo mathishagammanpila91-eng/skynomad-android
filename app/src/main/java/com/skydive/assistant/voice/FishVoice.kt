@@ -56,22 +56,26 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
 
     /** The free online voices, in the order they are tried. */
     enum class Voice(val model: String, val speaker: String? = null, val format: String = "mp3") {
+        AZURE("azure", "en-US-JennyNeural"),
         FISH("fish-audio/s3-pro:free"),
         HEYGEN("heygen/heygen-voice-1-turbo:free", "nadine", "pcm")
     }
 
+    /** Where a sentence may be sent: which voices, in order, with which key. */
+    class Route(val voices: List<Voice>, val key: String, val region: String = "")
+
     /** A sentence on its way: from the saved copy, or downloading already. */
-    private class Clip(val voice: Voice, val key: String, val saved: File, val sound: Arriving?)
+    private class Clip(val voice: Voice, val route: Route, val saved: File, val sound: Arriving?)
 
     private val calls = java.util.Collections.synchronizedList(mutableListOf<Call>())
     private val media by lazy { MediaPlayer() }
 
-    /** [key] null means this sentence must stay on the phone. [done] runs when the queue is empty. */
-    fun say(text: String, key: String?, done: () -> Unit) {
+    /** [route] null means this sentence must stay on the phone. [done] runs when the queue is empty. */
+    fun say(text: String, route: Route?, done: () -> Unit) {
         val mine = turn
         queued.incrementAndGet()
         // Asked for now, so a second sentence downloads while the first is playing.
-        val clip = key?.let { fetch(text, it, mine) }
+        val clip = route?.let { fetch(text, it, mine) }
         worker.execute {
             if (mine != turn) return@execute
             runCatching { speakOne(text, clip, mine) }
@@ -88,14 +92,26 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
     }
 
     /** A saved copy, or a fresh download from the first voice that hasn't just failed. */
-    private fun fetch(text: String, key: String, mine: Int, after: Voice? = null): Clip? {
-        val voices = Voice.entries.filter { after == null || it.ordinal > after.ordinal }
-        for (voice in voices) {
+    private fun fetch(text: String, route: Route, mine: Int, after: Voice? = null): Clip? {
+        for (voice in route.voices.drop(if (after == null) 0 else route.voices.indexOf(after) + 1)) {
             val saved = savedCopy(voice, text)
-            if (saved.isFile && (voice != Voice.FISH || reference.isFile)) return Clip(voice, key, saved, null)
-            if (rested(voice)) return download(voice, saved, text, key, mine)
+            if (saved.isFile && (voice != Voice.FISH || reference.isFile)) return Clip(voice, route, saved, null)
+            if (rested(voice)) return download(voice, saved, text, route, mine)
         }
         return null
+    }
+
+    private fun azure(text: String, route: Route): Call {
+        val call = http.newCall(
+            Request.Builder().url(Azure.speechUrl(Azure.region(route.region)!!))
+                .header("Ocp-Apim-Subscription-Key", route.key.trim())
+                .header("X-Microsoft-OutputFormat", "audio-24khz-48kbitrate-mono-mp3")
+                .header("User-Agent", "Skynomad")
+                .post(Azure.ssml(text).toRequestBody("application/ssml+xml".toMediaType()))
+                .build()
+        )
+        calls.add(call)
+        return call
     }
 
     private fun speech(voice: Voice, text: String, key: String): Call {
@@ -136,14 +152,14 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
         File(context.filesDir, "voice_to_copy.txt").delete()
     }
 
-    private fun download(voice: Voice, saved: File, text: String, key: String, mine: Int): Clip {
+    private fun download(voice: Voice, saved: File, text: String, route: Route, mine: Int): Clip {
         val sound = Arriving()
         downloads.execute {
             var call: Call? = null
             runCatching {
-                if (voice == Voice.FISH) sample(key)
+                if (voice == Voice.FISH) sample(route.key)
                 check(mine == turn)
-                call = speech(voice, text, key)
+                call = if (voice == Voice.AZURE) azure(text, route) else speech(voice, text, route.key)
                 call!!.execute().use { response ->
                     // It won't copy the voice after all: its own would be a random one, so it isn't used.
                     if (voice == Voice.FISH && response.code == 400) refusesReference = true
@@ -169,7 +185,7 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
             }
             call?.let { calls.remove(it) }
         }
-        return Clip(voice, key, saved, sound)
+        return Clip(voice, route, saved, sound)
     }
 
     private val reference get() = File(context.filesDir, "female_voice.wav")
@@ -194,7 +210,7 @@ class FishVoice(private val context: Context, private val phone: (text: String, 
             if (mine != turn) return
             // Offline or out of free requests: leave it alone for a while, and try the next voice.
             if (sound != null) restingUntil[clip.voice] = System.currentTimeMillis() + REST_MS else saved.delete()
-            clip = fetch(text, clip.key, mine, after = clip.voice)
+            clip = fetch(text, clip.route, mine, after = clip.voice)
         }
         // Nothing arrived at all: the phone's voice says it instead.
         if (mine != turn) return

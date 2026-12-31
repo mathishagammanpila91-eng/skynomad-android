@@ -145,6 +145,13 @@ data class SkydiveSettings(
     /** Listen with Groq (needs its own free key). */
     val groq: Boolean = false,
     val noiseCancel: Boolean = true,
+    val azureKey: String = "",
+    val azureRegion: String = "",
+    /** Listen with Azure, and speak with it. */
+    val azure: Boolean = false,
+    val azureSpeak: Boolean = false,
+    /** Reply with the voice built into the app. */
+    val piperSpeak: Boolean = false,
     val baseUrl: String = AiProvider.OPENAI.defaultBaseUrl,
     val modelName: String = AiProvider.OPENAI.defaultModel,
     val keepLocalTranscript: Boolean = true,

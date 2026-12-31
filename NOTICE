@@ -2,3 +2,9 @@ Skynomad for Android
 Copyright 2026 Mathisha Gammanpila
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Included in the app:
+- sherpa-onnx (Apache-2.0)
+- Silero VAD and GTCRN speech models (MIT)
+- Piper voice en_US-ljspeech, trained on the public-domain LJ Speech dataset
+- espeak-ng pronunciation data (GPL-3.0), used by the Piper voice: https://github.com/espeak-ng/espeak-ng

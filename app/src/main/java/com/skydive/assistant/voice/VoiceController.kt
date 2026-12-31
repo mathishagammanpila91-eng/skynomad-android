@@ -68,6 +68,8 @@ class VoiceController(
     val ear = WhisperEar(context)
     private val fish = FishEar()
     private val groq = GroqEar()
+    private val azure = AzureEar()
+    val piper = PiperVoice(context)
     private val noise = NoiseFilter(context)
     val taught = HeardWords.Memory(context.getSharedPreferences("skynomad_heard_v1", Context.MODE_PRIVATE))
     /** Which engine wrote out the last phrase. */
@@ -345,7 +347,7 @@ class VoiceController(
                 voiceUnavailable("\"Only my voice\" is on, but Whisper or your voice print is missing. Type instead, or fix it in Settings.")
                 return@post
             }
-            if (!standby && (locked || online || (!whisperFailed && settingsRepository.settings.value.run { whisper || fishVoice || groq } && ear.ready()))) {
+            if (!standby && (locked || online || (!whisperFailed && settingsRepository.settings.value.run { whisper || fishVoice || groq || this.azure } && ear.ready()))) {
                 listenWithWhisper(online)
                 return@post
             }
@@ -554,9 +556,17 @@ class VoiceController(
         if (SkydiveAccessibilityService.handsOff || SkydiveAccessibilityService.instance?.blockedApp() != null || !online()) return null
         return when {
             s.groq && s.groqKey.isNotBlank() && !groq.resting() -> "Groq"
+            s.azure && hasAzure() && !azure.resting() -> "Azure"
             s.fishVoice && canFish() && !fish.resting() -> "Online"
             else -> null
         }
+    }
+
+    private fun hasAzure() = settingsRepository.settings.value.let { it.azureKey.isNotBlank() && Azure.region(it.azureRegion) != null }
+
+    private fun azureHears(samples: FloatArray): String? {
+        val s = settingsRepository.settings.value
+        return azure.transcribe(samples, s.azureKey, s.azureRegion, s.voiceLanguage.ifEmpty { Locale.getDefault().toLanguageTag() })
     }
 
     private fun canFish() = settingsRepository.settings.value.let { it.apiKey.isNotBlank() && it.baseUrl.toHttpUrlOrNull()?.host == "openrouter.ai" }
@@ -603,6 +613,7 @@ class VoiceController(
                 val heard = buildList {
                     if (canFish()) add("Online" to fish.transcribe(samples, s.apiKey))
                     if (s.groqKey.isNotBlank()) add("Groq" to groq.transcribe(samples, s.groqKey, language, appHints()))
+                    if (hasAzure()) add("Azure" to azureHears(samples))
                     if (ear.ready()) add("On phone" to runCatching { ear.transcribe(samples, language) }.getOrNull())
                 }
                 val lines = heard.map { (name, text) ->
@@ -643,6 +654,8 @@ class VoiceController(
                 // Asked again: a sign-in screen may have appeared while the user was speaking.
                 if (SkydiveAccessibilityService.handsOff) null else if (use == "Groq") {
                     groq.transcribe(samples, settingsRepository.settings.value.groqKey, language, appHints())?.also { engine = use }
+                } else if (use == "Azure") {
+                    azureHears(samples)?.also { engine = use }
                 } else {
                     val key = settingsRepository.settings.value.apiKey
                     fish.transcribe(samples, key) ?: if (!fish.lostConnection || ear.ready()) null else {
@@ -721,7 +734,13 @@ class VoiceController(
         }
     }
 
-    val fishVoiceOut = FishVoice(context) { text, stillWanted -> speakOnPhoneAndWait(text, stillWanted) }
+    val fishVoiceOut = FishVoice(context) { text, stillWanted ->
+        // On the phone: the built-in voice, unless the user chose Android's or it can't read this.
+        if (!usesQueue() || !piper.say(text, stillWanted)) speakOnPhoneAndWait(text, stillWanted)
+    }
+
+    /** Every choice but "Android" speaks through one queue, so voices never talk over each other. */
+    private fun usesQueue() = settingsRepository.settings.value.let { it.fishSpeak || it.azureSpeak || it.piperSpeak }
     private val privateText = java.util.Collections.synchronizedList(mutableListOf<String>())
     private var spokenEarly: String? = null
     @Volatile private var lastUtterance = ""
@@ -759,16 +778,19 @@ class VoiceController(
         }
     }
 
-    /** The online voice works even on a phone with no voice of its own. */
-    private fun canSpeak() = settingsRepository.settings.value.let { it.speakReplies && (ttsReady || it.fishSpeak && it.apiKey.isNotBlank()) }
+    /** The online and built-in voices work even on a phone with no voice of its own. */
+    private fun canSpeak() = settingsRepository.settings.value.speakReplies && (ttsReady || usesQueue())
 
-    /** The OpenRouter key when this may be said with the online voice, otherwise null. */
-    private fun onlineKey(text: String): String? {
+    /** Which online voices this may be said with, or null to keep it on the phone. */
+    private fun onlineRoute(text: String): FishVoice.Route? {
         val s = settingsRepository.settings.value
-        val ours = fishVoiceOut.url != FishVoice.URL || s.baseUrl.toHttpUrlOrNull()?.host == "openrouter.ai"
         val private = synchronized(privateText) { privateText.any { it in text } }
-        return s.apiKey.takeIf {
-            s.fishSpeak && s.apiKey.isNotBlank() && ours && !private && online() && FishVoice.maySend(text) && !SkydiveAccessibilityService.handsOff
+        if (private || !online() || !FishVoice.maySend(text) || SkydiveAccessibilityService.handsOff) return null
+        val ours = fishVoiceOut.url != FishVoice.URL || s.baseUrl.toHttpUrlOrNull()?.host == "openrouter.ai"
+        return when {
+            s.azureSpeak && hasAzure() -> FishVoice.Route(listOf(FishVoice.Voice.AZURE), s.azureKey, s.azureRegion)
+            s.fishSpeak && s.apiKey.isNotBlank() && ours -> FishVoice.Route(listOf(FishVoice.Voice.FISH, FishVoice.Voice.HEYGEN), s.apiKey)
+            else -> null
         }
     }
 
@@ -783,11 +805,11 @@ class VoiceController(
             fishVoiceOut.cancel()
             runCatching { tts?.stop() }
         }
-        if (settingsRepository.settings.value.fishSpeak) {
+        if (usesQueue()) {
             // Everything goes through the one queue, the phone's voice included.
             val first = if (text.length > 120) firstSentence(text) else null
             val parts = if (first == null) listOf(text) else listOf(first, text.removePrefix(first).trim())
-            for (part in parts) fishVoiceOut.say(part, onlineKey(part)) { mainHandler.post { onSpeechFinished() } }
+            for (part in parts) fishVoiceOut.say(part, onlineRoute(part)) { mainHandler.post { onSpeechFinished() } }
             return
         }
         lastUtterance = "skynomad_${UUID.randomUUID()}"

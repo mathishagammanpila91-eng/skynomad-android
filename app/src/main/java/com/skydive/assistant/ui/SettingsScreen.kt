@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -219,12 +221,13 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsCard("Voice", "Online is Fish Audio, through your OpenRouter key. Groq needs its own free key. On phone is Whisper.") {
+            SettingsCard("Voice", "Online is Fish Audio, through your OpenRouter key. Groq and Azure need their own free keys. On phone is Whisper.") {
                 Text("Listen with", color = SkydiveText, fontSize = 13.sp)
                 Choices(
-                    listOf("Online", "Groq", "On phone", "Android"),
-                    if (settings.groq) 1 else if (settings.fishVoice) 0 else if (settings.whisper) 2 else 3
-                ) { pick -> onUpdate { it.copy(fishVoice = pick == 0, groq = pick == 1, whisper = pick == 2) } }
+                    listOf("Online", "Groq", "Azure", "On phone", "Android"),
+                    if (settings.groq) 1 else if (settings.azure) 2 else if (settings.fishVoice) 0 else if (settings.whisper) 3 else 4
+                ) { pick -> onUpdate { it.copy(fishVoice = pick == 0, groq = pick == 1, azure = pick == 2, whisper = pick == 3) } }
+                if (settings.azure) Text("Your voice goes to Microsoft. The free plan can't be told your app names.", color = SkydiveMuted, fontSize = 12.sp)
                 if (settings.groq) {
                     OutlinedTextField(
                         value = settings.groqKey,
@@ -238,17 +241,39 @@ fun SettingsScreen(
                     Text("Your voice and your app names (not blocked apps, not contacts) go to Groq.", color = SkydiveMuted, fontSize = 12.sp)
                 }
                 ToggleRow("Noise cancelling", settings.noiseCancel) { v -> onUpdate { it.copy(noiseCancel = v) } }
-                Text("Works with Online, Groq and On phone. Android's own listening does its own.", color = SkydiveMuted, fontSize = 12.sp)
+                Text("Works with every choice except Android, whose listening does its own.", color = SkydiveMuted, fontSize = 12.sp)
                 Text("Speak with", color = SkydiveText, fontSize = 13.sp)
-                Choices(listOf("Online", "Android"), if (settings.fishSpeak) 0 else 1) { pick -> onUpdate { it.copy(fishSpeak = pick == 0) } }
+                Choices(
+                    listOf("Online", "Azure", "Piper", "Android"),
+                    if (settings.azureSpeak) 1 else if (settings.fishSpeak) 0 else if (settings.piperSpeak) 2 else 3
+                ) { pick -> onUpdate { it.copy(fishSpeak = pick == 0, azureSpeak = pick == 1, piperSpeak = pick == 2) } }
+                if (settings.azure || settings.azureSpeak) {
+                    OutlinedTextField(
+                        value = settings.azureKey,
+                        onValueChange = { v -> onUpdate { it.copy(azureKey = v) } },
+                        label = { Text("Azure Speech key (from portal.azure.com)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        colors = fieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = settings.azureRegion,
+                        onValueChange = { v -> onUpdate { it.copy(azureRegion = v) } },
+                        label = { Text("Azure region, e.g. southeastasia") },
+                        singleLine = true,
+                        colors = fieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 Text(
-                    "Skynomad speaks in a woman's voice. Speaking online sends Skynomad's replies to Fish Audio, or to HeyGen if Fish fails. Notification read-outs and anything with long numbers use the phone's voice.",
+                    "Skynomad speaks in a woman's voice. Online sends replies to Fish Audio, or HeyGen if that fails; Azure sends them to Microsoft. Piper is built into the app and works offline. It also covers notification read-outs, long numbers and no signal, unless you pick Android.",
                     color = SkydiveMuted,
                     fontSize = 12.sp
                 )
                 Text(
-                    if (!settings.onOpenRouter) "Needs OpenRouter as your AI provider, with its key."
-                    else "Online and Groq send your voice away, and falls back to Whisper (if downloaded), then Android. " +
+                    if (!settings.onOpenRouter) "The Online choices need OpenRouter as your AI provider, with its key."
+                    else "Online, Groq and Azure send your voice away. If they fail, Whisper (if downloaded) or Android takes over. " +
                         "Not used for \"Hey Skynomad\", sign-ins, payments or blocked apps.",
                     color = SkydiveMuted,
                     fontSize = 12.sp
@@ -486,9 +511,11 @@ internal fun SettingsCard(title: String, subtitle: String, content: @Composable 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Choices(labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Wraps onto a second line on narrow screens.
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         labels.forEachIndexed { i, label -> FilterChip(selected = i == selected, onClick = { onPick(i) }, label = { Text(label) }) }
     }
 }

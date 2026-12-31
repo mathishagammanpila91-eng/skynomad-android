@@ -58,6 +58,7 @@ class TestBridge : BroadcastReceiver() {
             }.start()
             "voicecheck" -> Thread { voiceCheck(context) }.start()
             "noisecheck" -> Thread { noiseCheck(context) }.start()
+            "pipercheck" -> Thread { piperCheck(context) }.start()
         }
         val state = app.sessionManager.state.value
         val a11y = SkydiveAccessibilityService.instance
@@ -109,6 +110,15 @@ class TestBridge : BroadcastReceiver() {
         File(context.filesDir, "noise_result.txt").writeText(
             "loaded=${filter.detector() != null} speech=${hears(speech)} hiss=${hears(hiss)} cleaned=$changed kept=${hears(cleaned)}"
         )
+    }
+
+    /** The built-in voice loads on a real phone and makes sound. */
+    private fun piperCheck(context: Context) {
+        val result = runCatching {
+            val samples = SkydiveApp.instance.voiceController.piper.generate("Opening WhatsApp now.")
+            "made=${samples.size > 10_000} loud=${samples.any { kotlin.math.abs(it) > 0.1f }}"
+        }.getOrElse { "failed: $it" }
+        File(context.filesDir, "piper_result.txt").writeText(result)
     }
 
     private fun voiceCheck(context: Context) {
