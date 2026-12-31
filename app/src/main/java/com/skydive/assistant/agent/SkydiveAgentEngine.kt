@@ -860,7 +860,8 @@ class SkydiveAgentEngine(
 
         if (plan.actions.any { it.touchesScreen() }) checkScreen()
         // Messages and calls ask for themselves, with the contact name they really found.
-        val flagged = plan.isSensitive && settings.confirmSensitive && plan.actions.any { it !is ConfirmsItself && it !is AgentAction.Done }
+        val flagged = plan.isSensitive && settings.confirmSensitive && plan.actions.any { it !is ConfirmsItself && it !is AgentAction.Done } &&
+            SafetyGuard.paysDeletesOrSends(plan.sensitiveReason)
         if (flagged) {
             val steps = plan.actions.filterNot { it is AgentAction.Done || it is AgentAction.Wait }
                 .joinToString(", then ") { SafetyGuard.summarize(it, nodes) }

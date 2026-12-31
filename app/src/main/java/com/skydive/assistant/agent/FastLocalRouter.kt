@@ -552,26 +552,20 @@ class FastLocalRouter(private val context: Context) {
         val q = query.lowercase().trim()
         if (q == "settings") return Intent(Settings.ACTION_SETTINGS)
 
-        val apps = Names.apps(context)
-        val match = apps.firstOrNull {
-            it.label.lowercase() == q
-        } ?: apps.firstOrNull {
-            it.label.lowercase().replace(" ", "") == q.replace(" ", "")
-        } ?: apps.firstOrNull {
-            it.label.lowercase().contains(q)
-        } ?: return null
+        val match = findApp(q) ?: return null
         return context.packageManager.getLaunchIntentForPackage(match.packageName)
     }
 
-    fun resolveAppDisplayName(query: String): String {
-        val q = query.lowercase().trim()
+    fun resolveAppDisplayName(query: String): String = findApp(query.lowercase().trim())?.label ?: query
+
+    private fun findApp(said: String): Names.App? {
         val apps = Names.apps(context)
-        val match = apps.firstOrNull {
-            it.label.lowercase() == q
-        } ?: apps.firstOrNull {
-            it.label.lowercase().contains(q)
-        }
-        return match?.label ?: query
+        fun squash(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+        val q = squash(said.removePrefix("the ").removeSuffix(" app").removeSuffix(" application"))
+        if (q.isEmpty()) return null
+        return apps.firstOrNull { squash(it.label) == q }
+            ?: apps.firstOrNull { it.label.lowercase().contains(said) || squash(it.label).startsWith(q) }
+            ?: CommandParser.closeApp(apps.map { it.label }, said.removeSuffix(" app"))?.let { name -> apps.first { it.label == name } }
     }
 
     private fun hasMatchingApp(query: String): Boolean = resolveLaunchIntent(query) != null

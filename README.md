@@ -25,12 +25,12 @@ Optional, each off until you switch it on in Settings:
 
 ## New in 1.7: safety and control
 
-- **Your choice for every app** (Settings > Apps Skynomad may use): *Always allow*, *Ask every time* or *Don't allow*. New apps start on *Ask every time*, which asks once per task. Sending, paying and deleting still ask, whatever you choose.
+- **Your choice for every app** (Settings > Apps Skynomad may use): *Always allow*, *Ask every time* or *Don't allow*. New apps start on *Always allow*; choose *Ask every time* for any you want to be asked about. Sending, paying and deleting still ask, whatever you choose, and so does an app you didn't mention in the task.
 - **Banks, wallets and password apps** start on *Don't allow*. Skynomad won't open them, touch them, read them, take pictures of them or pass their notifications to any AI, and it stops if one appears mid-task. They're recognised by name, so **check the list once** and add any it missed.
 - **Bank alerts and one-time codes** in messages and notifications are never read out or sent to an AI.
 - **Only the apps your words need**: "Message Kasun on WhatsApp" means WhatsApp. For any other app it asks first. Text on the screen or in a message can't add one.
 - **Sign-ins and payments are yours**: at a password, code, card or final payment step it stops and waits. It reads and captures nothing until you say "continue".
-- **More buttons ask first**, including Pay, Buy, Confirm, Place order, Book, Subscribe, Post, Remove, Clear all data, Log out and Call.
+- **Buttons that pay, delete or send ask first**, including Pay, Buy, Place order, Book, Subscribe, Post, Remove, Clear all data and Call. "Confirm" asks when the screen is about money, deleting or sending.
 - **No false "Done"**: if the phone rejects a tap, Skynomad says so.
 - **API key encrypted** with Android Keystore. An existing key is moved across for you. Unencrypted `http` works only for an AI on your own phone or home network.
 - **Online voice (on by default, can be switched off)**: free models through your OpenRouter key. Fish Audio writes out what you say and reads replies; if it can't read a reply, HeyGen's free voice does, and after that the phone's own voice. Settings, Voice lets you pick Online, On phone (Whisper) or Android. Online, your voice and Skynomad's replies leave the phone. It isn't used for the wake word, sign-ins, payments or blocked apps; notification read-outs and long numbers are always spoken by the phone. OpenRouter limits free models to 50 requests a day (1,000 once you've bought $10 of credit), and speaking and listening both count. On a weak signal, Whisper does the listening if you've downloaded it. The first Fish voice you hear is kept for later replies; "Pick a new online voice" in Settings changes it.

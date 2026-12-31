@@ -265,6 +265,10 @@ object CommandParser {
             .map { it.first }
     }
 
+    /** The one app name that [query] most sounds like, for words the recognizer got slightly wrong. */
+    fun closeApp(labels: List<String>, query: String): String? =
+        if (soundKey(query).length < 4) null else closeNames(labels, query).firstOrNull()
+
     /** 1 for the same, 0 for nothing in common (edit distance over the longer one). */
     private fun likeness(a: String, b: String): Float {
         if (a.isEmpty() || b.isEmpty()) return 0f
@@ -340,7 +344,28 @@ object CommandParser {
     private val wake = rx("""^.{0,25}?\b(?:hey|hi|ok|okay|a|hay)\s+(?:sky\s?(?:nomad|no\s?mad|nomads|nomat|normal|nomed)|scan\s?nomad|skynet\s?mad)\b[\s,.!]*(.*)$""")
 
     /** What follows "Hey Skynomad" (may be empty), or null when it wasn't said. Allows for common mishearings. */
-    fun afterWakeWord(s: String): String? = wake.find(s.trim())?.groupValues?.get(1)?.trim()
+    fun afterWakeWord(s: String): String? = wake.find(s.trim())?.groupValues?.get(1)?.trim() ?: soundsLikeWake(s.trim())
+
+    /** The recognizer spells the name many ways, so whatever sounds close enough counts. */
+    private fun soundsLikeWake(s: String): String? {
+        val words = s.split(Regex("[\\s,.!]+")).filter { it.isNotEmpty() }
+        val name = soundKey("skynomad")
+        var best: Triple<Float, Int, Int>? = null // score, first word of the name, words in it
+        for (from in 0..minOf(2, words.lastIndex)) {
+            val greeted = from > 0 && words[from - 1].lowercase() in setOf("hey", "hi", "ok", "okay", "hay", "hello", "a")
+            for (n in 1..3) {
+                if (from + n > words.size) break
+                val said = soundKey(words.subList(from, from + n).joinToString(" "))
+                if (!said.startsWith("s")) continue
+                val score = likeness(said, name)
+                // Without a "hey" in front it has to be nearly exact, and at the very start.
+                val enough = if (greeted) score >= 0.6f else from == 0 && score >= 0.85f
+                if (enough && score > (best?.first ?: 0f)) best = Triple(score, from, n)
+            }
+        }
+        val (_, from, n) = best ?: return null
+        return words.drop(from + n).joinToString(" ")
+    }
 
     private val command = rx("""(?:go|open|launch|start|switch|send|message|text|search|find|look|play|set|reduce|decrease|lower|increase|raise|turn|mute|dim|type|write|scroll|swipe|tap|click|press|take|close|call|show|read|clear|tell|let|remind|wake|create|make|add|put|write|text|email|navigate|pause|skip|summari[sz]e|translate|reply|share|video|note|undo|change|repeat|do|check|drive|give|get|start|resume|next|sketch|draw|hold|hide)\b.*""")
 

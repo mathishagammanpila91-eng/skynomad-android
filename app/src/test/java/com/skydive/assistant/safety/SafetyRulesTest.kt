@@ -128,11 +128,17 @@ class RiskyButtonTest {
     private fun asks(label: String, description: String = label, extra: List<ScreenNode> = emptyList()) =
         SafetyGuard.inspect(AgentAction.Tap(10f, 10f, description), listOf(node(label, clickable = true)) + extra).needsReview
 
-    @Test fun asksBeforeSpendingPublishingRemovingAndCalling() {
+    @Test fun asksBeforeSpendingDeletingAndSending() {
         for (label in listOf(
-            "Pay", "Pay Rs 500", "Buy", "Buy for $2", "Confirm", "Confirm order", "Place order", "Place your order", "Book", "Book now",
-            "Subscribe", "Post", "Share now", "Remove", "Clear all data", "Clear data", "Log out", "Sign out", "Call", "Video call", "Send", "Delete"
+            "Pay", "Pay Rs 500", "Buy", "Buy for $2", "Confirm order", "Place order", "Place your order", "Book", "Book now",
+            "Subscribe", "Post", "Share now", "Remove", "Clear all data", "Clear data", "Call", "Video call", "Send", "Delete"
         )) assertTrue(label, asks(label))
+    }
+
+    @Test fun confirmAsksOnlyWhenSomethingIsAtStake() {
+        assertTrue(asks("Confirm", extra = listOf(node("Total Rs 500", 300))))
+        assertTrue(asks("Confirm", extra = listOf(node("Delete this chat?", 300))))
+        for (label in listOf("Confirm", "Log out", "Sign out")) assertFalse(label, asks(label))
     }
 
     @Test fun checksTheRealButtonNotOnlyTheDescription() = assertTrue(asks("Place order", description = "the blue button"))

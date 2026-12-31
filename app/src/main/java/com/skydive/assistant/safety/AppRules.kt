@@ -13,7 +13,7 @@ import android.view.inputmethod.InputMethodManager
 
 enum class AppRule(val label: String) { ALLOW("Always allow"), ASK("Ask every time"), BLOCK("Don't allow") }
 
-/** The user's choice for each app. Apps nobody chose are asked about, except banks, wallets and password apps. */
+/** The user's choice for each app. Apps nobody chose are allowed, except banks, wallets and password apps. */
 class AppRules(private val context: Context) {
     data class Info(val packageName: String, val label: String, val kind: AppClassifier.Kind?, val rule: AppRule)
 
@@ -42,7 +42,7 @@ class AppRules(private val context: Context) {
     fun rule(packageName: String): AppRule {
         if (packageName.isEmpty() || packageName == context.packageName) return AppRule.ALLOW
         prefs.getString(packageName, null)?.let { saved -> runCatching { AppRule.valueOf(saved) }.getOrNull()?.let { return it } }
-        return if (known(packageName).first != null) AppRule.BLOCK else AppRule.ASK
+        return if (known(packageName).first != null) AppRule.BLOCK else AppRule.ALLOW
     }
 
     fun set(packageName: String, rule: AppRule) = prefs.edit().putString(packageName, rule.name).apply()

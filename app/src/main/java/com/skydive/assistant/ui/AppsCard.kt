@@ -50,7 +50,7 @@ fun AppsCard() {
     }
     val blocked = apps.orEmpty().filter { it.rule == AppRule.BLOCK }
 
-    SettingsCard("Apps Skynomad may use", "Banks, wallets and password apps start on \"Don't allow\". Everything else starts on \"Ask every time\".") {
+    SettingsCard("Apps Skynomad may use", "Banks, wallets and password apps start on \"Don't allow\". Everything else starts on \"Always allow\"; you are still asked before paying, deleting or sending.") {
         Text(
             if (apps == null) "Looking at your apps…"
             else if (blocked.isEmpty()) "No app is set to \"Don't allow\". Check that your bank apps aren't missing."

@@ -100,7 +100,7 @@ def test_update_keeps_key_and_settings():
 def test_defaults():
     apps = dict(line.split() for line in bridge("state")["apps"])
     assert apps[PKG["demobank"]] == "BLOCK", apps
-    assert apps[PKG["shop"]] == "ASK", apps
+    assert apps[PKG["shop"]] == "ALLOW", apps
 
 
 def test_rejected_tap_never_says_done():

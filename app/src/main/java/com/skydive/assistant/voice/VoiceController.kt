@@ -474,7 +474,8 @@ class VoiceController(
                     if (recognizer !== sr) return
                     failureCount = 0
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val text = VoiceMatch.best(matches.orEmpty(), names)
+                    val text = matches?.firstOrNull { standby && CommandParser.afterWakeWord(it) != null }
+                        ?: VoiceMatch.best(matches.orEmpty(), names)
                     val phrase = text.ifEmpty { livePartial }
 
                     livePartial = ""
@@ -517,8 +518,8 @@ class VoiceController(
                 if (!useDefaultLanguage) putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L) // longer pauses are joined by onPhrase
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && names.isNotEmpty()) {
-                    putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(names.take(500)))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(listOf("Hey Skynomad") + names.take(500)))
                 }
             }
 

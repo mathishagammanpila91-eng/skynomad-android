@@ -12,15 +12,24 @@ object SafetyGuard {
     // Whole words only: "wire" must not match "Wireless".
     private val sensitive = Regex(sensitiveKeywords.joinToString("|", "\\b(?:", ")\\b") { Regex.escape(it) })
     /**
-     * Buttons that spend, publish, remove, sign out or call. They count only when the words lead a short
+     * Buttons that spend, send, publish, remove or call. They count only when the words lead a short
      * button label, so an article that mentions "call" or a "Posts" tab asks nothing.
      */
     private val button = Regex(
-        "^(?:(?:tap to |slide to |swipe to )?(?:pay|buy|confirm|book|subscribe|remove|call|post|publish)\\b" +
+        "^(?:(?:tap to |slide to |swipe to )?(?:pay|buy|book|subscribe|remove|call|post|publish)\\b" +
             "|(?:voice|video) call\\b|order now|order\\b.{0,12}(?:rs|lkr|\\$)|share (?:now|post|publicly|to (?:story|feed|everyone))" +
-            "|.*\\b(?:place (?:your |the )?order|clear (?:all )?data|clear all|clear storage|log ?out|sign ?out|delete|pay now|buy now)\\b)"
+            "|.*\\b(?:place (?:your |the )?order|clear (?:all )?data|clear all|clear storage|delete|pay now|buy now)\\b)"
     )
     private val harmless = Regex("^(?:call (?:log|logs|history|settings|details|recordings|forwarding)|book ?marks?|post(?:al)? code|confirm password)\\b")
+
+    /** "Confirm" alone says nothing: it matters when the screen is about money, removing or sending. */
+    private val confirmButton = Regex("^(?:(?:tap|slide|swipe) to )?confirm\\b")
+    private val atStake = Regex("\\b(?:pay|payment|buy|order|total|amount|price|delete|remove|erase|send|transfer|rs|lkr)\\b|\\$")
+
+    /** Whether the AI's own "this is sensitive" is about something that still gets a question. */
+    fun paysDeletesOrSends(said: String): Boolean =
+        said.isBlank() || Regex("\\b(?:pay\\w*|buy\\w*|purchas\\w*|order\\w*|money|book\\w*|subscri\\w*|delet\\w*|remov\\w*|eras\\w*|clear\\w*|uninstall\\w*|send\\w*|post\\w*|publish\\w*|shar\\w*|call\\w*|email\\w*|messag\\w*|transfer\\w*)\\b")
+            .containsMatchIn(said.lowercase())
 
     /** Never pressed a second time, even when Android says the first press did not land. */
     private val neverRepeat = Regex("\\b(?:send|pay|buy|order|delete|confirm|book|call|post|publish|subscribe|transfer|remove|purchase)\\b")
@@ -99,6 +108,10 @@ object SafetyGuard {
 
         val composing = nodes.any { it.editable && !searchField.containsMatchIn("${it.viewId} ${it.label} ${it.hint}") }
         val hit = labels.firstNotNullOfOrNull { risky(it, composing) }
+            ?: "confirm".takeIf { _ ->
+                labels.any { confirmButton.containsMatchIn(it.lowercase().trim()) && !harmless.containsMatchIn(it.lowercase().trim()) } &&
+                    nodes.any { atStake.containsMatchIn(it.label.lowercase()) }
+            }
         if (hit != null) {
             return SafetyResult(
                 needsReview = true,
