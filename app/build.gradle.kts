@@ -34,9 +34,8 @@ val fetchPiper by tasks.registering {
 val unpackPiper by tasks.registering(Sync::class) {
     dependsOn(fetchPiper)
     from(tarTree(resources.bzip2(piperArchive.get().asFile))) {
-        // English is all this voice reads.
-        include("*/*.onnx", "*/tokens.txt", "*/espeak-ng-data/en_dict", "*/espeak-ng-data/phon*",
-            "*/espeak-ng-data/intonations", "*/espeak-ng-data/lang/gmw/en*", "*/espeak-ng-data/voices/**")
+        // Only the voice and its sound list. The app has its own pronunciations (piper_words.txt).
+        include("*/*.onnx", "*/tokens.txt")
         eachFile { relativePath = RelativePath(true, "piper", *relativePath.segments.drop(1).toTypedArray()) }
         includeEmptyDirs = false
     }

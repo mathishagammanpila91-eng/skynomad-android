@@ -8,4 +8,5 @@ Included in the app:
 - Silero VAD and GTCRN speech models (MIT)
 - Streaming Zipformer English models (wake word and live words), from the k2-fsa icefall project (Apache-2.0)
 - Piper voice en_US-ljspeech, trained on the public-domain LJ Speech dataset
-- espeak-ng pronunciation data (GPL-3.0), used by the Piper voice: https://github.com/espeak-ng/espeak-ng
+- piper_words.txt: pronunciations worked out with espeak-ng, for the words in the CMU-IPA list
+  that ships with sherpa-onnx's vits-ljs model

@@ -4,11 +4,11 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
-import java.io.File
 
 /** A woman's voice that runs entirely on the phone. It comes inside the app and reads English. */
 class PiperVoice(private val context: Context) {
@@ -46,7 +46,7 @@ class PiperVoice(private val context: Context) {
 
     private fun sound(sentence: String): Pair<FloatArray, Int> {
         synchronized(ready) { ready[sentence] }?.let { return it }
-        val audio = engine().generate(sentence, 0, 1f)
+        val audio = make(sentence)
         val made = audio.samples to audio.sampleRate
         if (sentence.length <= 60 && audio.samples.isNotEmpty()) synchronized(ready) { ready[sentence] = made }
         return made
@@ -62,7 +62,19 @@ class PiperVoice(private val context: Context) {
     fun isReady(sentence: String) = synchronized(ready) { sentence in ready }
 
     /** The sound itself, without playing it. */
-    fun generate(text: String): FloatArray = engine().generate(text, 0, 1f).samples
+    fun generate(text: String): FloatArray = make(text).samples
+
+    /** This version of the speech library can't work out how words sound, so it is told. */
+    private fun make(sentence: String) = engine().generateWithConfig(
+        "",
+        GenerationConfig().apply { phonemeCodepoints = arrayOf(words.sounds(sentence)) }
+    )
+
+    private val words by lazy {
+        context.assets.open("piper_words.txt").bufferedReader().useLines { lines ->
+            PiperWords(lines.associate { it.substringBefore('\t') to it.substringAfter('\t') })
+        }
+    }
 
     @Synchronized
     private fun engine(): OfflineTts = tts ?: OfflineTts(
@@ -72,29 +84,11 @@ class PiperVoice(private val context: Context) {
                 vits = OfflineTtsVitsModelConfig().apply {
                     model = "piper/en_US-ljspeech-medium.onnx"
                     tokens = "piper/tokens.txt"
-                    dataDir = pronunciation().path
                 }
                 numThreads = 2
             }
         }
     ).also { tts = it }
-
-    /** The pronunciation files have to be ordinary files, so they are copied out of the app once. */
-    private fun pronunciation(): File {
-        val dir = File(context.filesDir, "piper/espeak-ng-data")
-        val done = File(context.filesDir, "piper/copied")
-        if (done.isFile) return dir
-        fun copy(path: String, to: File) {
-            val inside = context.assets.list(path).orEmpty()
-            if (inside.isEmpty()) {
-                to.parentFile!!.mkdirs()
-                context.assets.open(path).use { input -> to.outputStream().use { input.copyTo(it) } }
-            } else inside.forEach { copy("$path/$it", File(to, it)) }
-        }
-        copy("piper/espeak-ng-data", dir)
-        done.writeText("1")
-        return dir
-    }
 
     private fun play(samples: FloatArray, rate: Int, stillWanted: () -> Boolean) {
         val pcm = ShortArray(samples.size) { (samples[it].coerceIn(-1f, 1f) * 32767).toInt().toShort() }
