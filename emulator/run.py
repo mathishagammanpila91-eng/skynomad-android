@@ -381,7 +381,8 @@ def test_voice_button_starts_listening():
     state = wait(lambda s: s["talking"] or "oice" in s["reply"], "the microphone to open")
     print("    ", "listening" if state["talking"] else state["reply"])
     bridge("hush")
-    # Leave nothing listening: a session left open put its card over the next tests' buttons.
+    # Leave nothing listening, and no floating bar: it sat over the next tests' buttons.
+    bridge("hide_bar")
     bridge("prompt", "stop listening")
     wait(lambda s: not s["talking"], "listening to stop")
 

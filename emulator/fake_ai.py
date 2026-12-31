@@ -75,7 +75,9 @@ class Handler(BaseHTTPRequestHandler):
             out = "data: " + json.dumps({"choices": [{"delta": {"content": answer}}]}) + "\n\ndata: [DONE]\n\n"
             kind = "text/event-stream"
         else:
-            out = json.dumps({"choices": [{"message": {"content": "no"}}]})
+            # Unless a test set up an answer, a plain request gets "no".
+            plain = reply_for(body)
+            out = json.dumps({"choices": [{"message": {"content": "no" if plain == "done" else plain}}]})
             kind = "application/json"
         self.send_response(200)
         self.send_header("Content-Type", kind)

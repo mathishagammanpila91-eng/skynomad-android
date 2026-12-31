@@ -71,6 +71,7 @@ class TestBridge : BroadcastReceiver() {
             "pipercheck" -> Thread { piperCheck(context) }.start()
             "modelcheck" -> Thread { modelCheck(context) }.start()
             "hush" -> app.voiceController.stopConversation()
+            "hide_bar" -> app.overlayController.detach()
         }
         val state = app.sessionManager.state.value
         val a11y = SkydiveAccessibilityService.instance
