@@ -267,7 +267,6 @@ sealed class AgentAction {
     data object RepeatLast : AgentAction()
 
     data object Summarise : AgentAction()
-    data class Interpret(val language: String = "") : AgentAction()
     data class Translate(val language: String, val text: String = "") : AgentAction() // empty text = the screen
 
     data class CreateOffice(val kind: OfficeKind, val topic: String) : AgentAction()

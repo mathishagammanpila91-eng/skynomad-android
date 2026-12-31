@@ -95,9 +95,9 @@ class SkydiveApp : Application() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         // Hands-free waits for "Hey Skynomad" whenever the floating bar is open and nobody is talking to it.
         scope.launch {
-            combine(settingsRepository.settings, sessionManager.state, lowBattery(), com.skydive.assistant.ui.InterpreterActivity.open) { s, st, low, interpreting ->
+            combine(settingsRepository.settings, sessionManager.state, lowBattery()) { s, st, low ->
                 // The wake word keeps the mic open, so it pauses while the battery is low.
-                s.wakeWord && !low && st.isOverlayActive && !st.isConversationActive && !interpreting
+                s.wakeWord && !low && st.isOverlayActive && !st.isConversationActive
             }
                 .distinctUntilChanged()
                 // The sensors are only watched while it would be listening.

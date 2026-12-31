@@ -196,10 +196,6 @@ internal suspend fun SkydiveAgentEngine.runSkill(action: AgentAction, speed: Act
             val text = screenText()
             report(ask(speakStart = true, system = "Summarise the text the user gives you in at most four short sentences, for listening. For a chat, say who wants what and anything that needs an answer. $CONTENT_RULE", text = text))
         }
-        is AgentAction.Interpret -> {
-            context.startActivity(com.skydive.assistant.ui.InterpreterActivity.intent(context, action.language))
-            report("Interpreter is open.")
-        }
         is AgentAction.Translate -> {
             val text = action.text.ifBlank { screenText(pages = 1) }
             report(ask(speakStart = true, system = "Translate the text the user gives you into ${action.language}. Skip menu words, buttons and times. Answer with the translation only. $CONTENT_RULE", text = text))

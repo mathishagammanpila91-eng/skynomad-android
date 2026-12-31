@@ -15,10 +15,7 @@ object SkillParser {
 
     /** These hold other commands or free text, so they are looked at before anything else. */
     fun parseFirst(raw: String, now: LocalDateTime): AgentAction? =
-        interpreter(raw) ?: shortcut(raw) ?: note(raw) ?: reminder(raw, now)
-
-    private fun interpreter(raw: String): AgentAction? =
-        com.skydive.assistant.Interpreter.request(raw)?.let { AgentAction.Interpret(it) }
+        shortcut(raw) ?: note(raw) ?: reminder(raw, now)
 
     fun parse(raw: String, now: LocalDateTime): AgentAction? =
         media(raw) ?: controls(raw) ?: alarm(raw, now) ?: event(raw, now) ?: notifications(raw) ?: call(raw) ?: sms(raw) ?: email(raw) ?:
