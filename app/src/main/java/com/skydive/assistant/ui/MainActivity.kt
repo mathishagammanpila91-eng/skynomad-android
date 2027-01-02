@@ -163,38 +163,79 @@ class MainActivity : ComponentActivity() {
         SkydiveApp.instance.voiceController.teach(phrase) { teachStatus = it }
     }
 
-    private fun teachVoice() {
+    private val recorder = com.skydive.assistant.voice.VoiceRecorder()
+    private val voiceSamples = ArrayList<FloatArray>()
+    private var voiceRecording by mutableStateOf(false)
+    private var voicePaused by mutableStateOf(false)
+
+    private fun recordVoice() {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 41)
             return
         }
+        if (voiceRecording || voiceLockStatus.startsWith("Downloading")) return
         val voice = SkydiveApp.instance.voiceController
-        if (voiceLockStatus.startsWith("Downloading") || voiceLockStatus.startsWith("Listening")) return
         lifecycleScope.launch {
-            voiceLockStatus = "Downloading the voice model…"
-            if (!voice.lock.download()) {
-                voiceLockStatus = "The download didn't finish. Try again."
-                return@launch
-            }
-            val recordings = ArrayList<FloatArray>()
-            fun next() {
-                voiceLockStatus = "Listening, ${recordings.size + 1} of 3: say a full sentence in your normal voice"
-                voice.recordSample { samples ->
-                    if (samples.size < 24_000) {
-                        voiceLockStatus = "I didn't catch enough. Tap Teach my voice to start again."
-                        return@recordSample
-                    }
-                    recordings.add(samples)
-                    if (recordings.size < 3) next() else {
-                        voiceLockStatus = "Saving…"
-                        lifecycleScope.launch {
-                            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { voice.lock.enroll(recordings) }
-                            voiceLockStatus = if (ok) "Your voice is saved. Turn on \"Only my voice\"." else "That didn't work. Try again."
-                        }
-                    }
+            if (!voice.lock.downloaded()) {
+                voiceLockStatus = "Downloading the voice model (30 MB)…"
+                if (!voice.lock.download()) {
+                    voiceLockStatus = "The download didn't finish. Try again."
+                    return@launch
                 }
             }
-            next()
+            voice.stopConversation()
+            voiceRecording = true
+            voicePaused = false
+            val step = "Sentence ${voiceSamples.size + 1} of 3"
+            voiceLockStatus = "$step: say a full sentence, then tap Stop"
+            // Posted so the mic is free: the stop above is posted too.
+            window.decorView.post {
+                if (voiceRecording) recorder.start(
+                    onTick = { t -> runOnUiThread { if (voiceRecording && !voicePaused) voiceLockStatus = "$step: recording ${t / 10} s. Tap Stop when done." } },
+                    onEnd = { runOnUiThread { stopVoice() } }
+                )
+            }
+        }
+    }
+
+    private fun pauseVoice() {
+        if (!voiceRecording) return
+        voicePaused = !voicePaused
+        recorder.paused = voicePaused
+        voiceLockStatus = if (voicePaused) "Paused. Tap Resume to carry on." else "Recording…"
+    }
+
+    private fun stopVoice() {
+        if (!voiceRecording) return
+        voiceRecording = false
+        val samples = recorder.stop()
+        // 1.5 seconds of talking, at 16,000 samples a second.
+        if (samples.size < 24_000) {
+            voiceLockStatus = "I didn't catch enough. Tap Record and say sentence ${voiceSamples.size + 1} again."
+            return
+        }
+        voiceSamples.add(samples)
+        if (voiceSamples.size < 3) {
+            voiceLockStatus = "Got sentence ${voiceSamples.size} of 3. Tap Record for the next one."
+            return
+        }
+        val recordings = voiceSamples.toList()
+        voiceSamples.clear()
+        voiceLockStatus = "Saving…"
+        lifecycleScope.launch {
+            val lock = SkydiveApp.instance.voiceController.lock
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { lock.enroll(recordings) }
+            voiceLockStatus = if (ok) "Your voice is saved. Turn on \"Only my voice\"." else "That didn't work. Try again."
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // The microphone never stays on once the app is out of sight.
+        if (voiceRecording) {
+            voiceRecording = false
+            recorder.stop()
+            voiceLockStatus = "Recording stopped. Tap Record to try that sentence again."
         }
     }
 
@@ -422,7 +463,11 @@ class MainActivity : ComponentActivity() {
                                 whisperStatus = whisperStatus,
                                 onDownloadWhisper = { downloadWhisper() },
                                 voiceLockStatus = voiceLockStatus.ifEmpty { if (app.voiceController.lock.ready()) "Your voice is saved" else "Not set up" },
-                                onTeachVoice = { teachVoice() },
+                                voiceRecording = voiceRecording,
+                                voicePaused = voicePaused,
+                                onRecordVoice = { recordVoice() },
+                                onPauseVoice = { pauseVoice() },
+                                onStopVoice = { stopVoice() },
                                 teachStatus = teachStatus,
                                 onTeachWords = { teachWords(it) },
                                 onForgetWords = {

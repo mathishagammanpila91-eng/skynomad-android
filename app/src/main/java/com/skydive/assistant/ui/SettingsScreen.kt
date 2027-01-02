@@ -79,7 +79,11 @@ fun SettingsScreen(
     onDownloadWhisper: () -> Unit,
     onRemoveWhisper: () -> Unit,
     voiceLockStatus: String,
-    onTeachVoice: () -> Unit,
+    voiceRecording: Boolean,
+    voicePaused: Boolean,
+    onRecordVoice: () -> Unit,
+    onPauseVoice: () -> Unit,
+    onStopVoice: () -> Unit,
     teachStatus: String,
     onTeachWords: (String) -> Unit,
     onForgetWords: () -> Unit,
@@ -223,7 +227,12 @@ fun SettingsScreen(
             SettingsCard("Only respond to my voice", "Ignores other people's voice commands. Needs Whisper above. A recording of you would still get through, so it isn't security.") {
                 Text(voiceLockStatus, color = SkydiveText, fontSize = 13.sp)
                 ToggleRow("Only my voice", settings.voiceLock) { v -> onUpdate { it.copy(voiceLock = v) } }
-                TextButton(onClick = onTeachVoice) { Text("Teach my voice (30 MB, then 3 sentences)", color = SkydiveCyan) }
+                Text("Teach my voice: record 3 sentences in your normal voice.", color = SkydiveMuted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onRecordVoice, enabled = !voiceRecording) { Text("Record", color = if (voiceRecording) SkydiveMuted else SkydiveCyan) }
+                    TextButton(onClick = onPauseVoice, enabled = voiceRecording) { Text(if (voicePaused) "Resume" else "Pause", color = if (voiceRecording) SkydiveCyan else SkydiveMuted) }
+                    TextButton(onClick = onStopVoice, enabled = voiceRecording) { Text("Stop", color = if (voiceRecording) SkydiveCyan else SkydiveMuted) }
+                }
             }
         }
 

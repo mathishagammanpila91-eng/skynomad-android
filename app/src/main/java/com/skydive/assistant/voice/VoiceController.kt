@@ -667,7 +667,10 @@ class VoiceController(
     fun recordSample(filtered: Boolean = false, done: (FloatArray) -> Unit) {
         stopConversation()
         var heard = FloatArray(0)
-        ear.listen("en", onSpeech = {}, onLevel = {}, onThinking = {}, online = { heard = it; "" }, filter = noise.takeIf { filtered }) { mainHandler.post { done(heard) } }
+        // Posted so it starts after the stop above, which is posted too and would cancel this recording.
+        mainHandler.post {
+            ear.listen("en", onSpeech = {}, onLevel = {}, onThinking = {}, online = { heard = it; "" }, filter = noise.takeIf { filtered }) { mainHandler.post { done(heard) } }
+        }
     }
 
     /**
