@@ -66,6 +66,9 @@ class VoiceController(
     private var onDeviceFailed = false
     private var rearmRunnable: Runnable? = null
 
+    /** What has been said so far, while the user is still talking. */
+    var onPartial: ((String) -> Unit)? = null
+
     val ear = WhisperEar(context)
     private val fish = FishEar()
     private val groq = GroqEar()
@@ -562,7 +565,11 @@ class VoiceController(
                     if (partial.isNotEmpty()) {
                         livePartial = partial
                         if (heard.isNotEmpty()) submitAfter(STILL_SPEAKING_MS)
-                        if (!standby) sessionManager.updateState { it.copy(partialTranscript = CommandParser.joinSpeech(heard, partial)) }
+                        if (!standby) {
+                            val soFar = CommandParser.joinSpeech(heard, partial)
+                            sessionManager.updateState { it.copy(partialTranscript = soFar) }
+                            onPartial?.invoke(soFar)
+                        }
                     }
                 }
 
@@ -723,7 +730,9 @@ class VoiceController(
             onChunk = if (!showLive) null else { chunk ->
                 val words = live.add(chunk)
                 if (words.isNotEmpty() && !SkydiveAccessibilityService.handsOff) {
-                    sessionManager.updateState { it.copy(partialTranscript = CommandParser.joinSpeech(heard, words)) }
+                    val soFar = CommandParser.joinSpeech(heard, words)
+                    sessionManager.updateState { it.copy(partialTranscript = soFar) }
+                    mainHandler.post { onPartial?.invoke(soFar) }
                 }
             },
             filter = noise.takeIf { settingsRepository.settings.value.noiseCancel },

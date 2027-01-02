@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.Context
 import android.content.BroadcastReceiver
 import android.app.Application
+import com.skydive.assistant.agent.ChatGptAuth
 import com.skydive.assistant.agent.SkydiveAgentEngine
 import com.skydive.assistant.data.Library
 import com.skydive.assistant.data.SessionManager
@@ -31,6 +32,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class SkydiveApp : Application() {
+    lateinit var chatGpt: ChatGptAuth
+        private set
     lateinit var settingsRepository: SettingsRepository
         private set
     lateinit var sessionManager: SessionManager
@@ -75,7 +78,8 @@ class SkydiveApp : Application() {
         instance = this
         Names.load(this)
         Usage.load(this)
-        settingsRepository = SettingsRepository(this)
+        chatGpt = ChatGptAuth(this)
+        settingsRepository = SettingsRepository(this) { chatGpt.signedIn }
         sessionManager = SessionManager()
         library = Library(this)
         appRules = AppRules(this)
@@ -90,8 +94,10 @@ class SkydiveApp : Application() {
             screenCaptureManager = screenCaptureManager,
             voiceController = voiceController,
             library = library,
-            appRules = appRules
+            appRules = appRules,
+            chatGpt = chatGpt
         )
+        voiceController.onPartial = agentEngine::onPartialSpeech
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         // Hands-free waits for "Hey Skynomad" whenever the floating bar is open and nobody is talking to it.
         scope.launch {

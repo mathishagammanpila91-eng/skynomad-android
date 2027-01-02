@@ -12,6 +12,9 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import com.skydive.assistant.data.AiProvider
+import com.skydive.assistant.data.Secrets
+import kotlin.coroutines.cancellation.CancellationException
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -103,6 +106,43 @@ class MainActivity : ComponentActivity() {
     }
 
     private var modelStatus by mutableStateOf("")
+    private var chatGptStatus by mutableStateOf("")
+    private var chatGptModels by mutableStateOf(emptyList<String>())
+
+    private fun signInToChatGpt() {
+        val app = SkydiveApp.instance
+        chatGptStatus = "Waiting for you to finish signing in in the browser…"
+        lifecycleScope.launch {
+            try {
+                app.chatGpt.signIn()
+                app.settingsRepository.update { it.copy(chatGptSignedIn = true) }
+                loadChatGptModels()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                chatGptStatus = e.message ?: "Sign-in didn't finish. Try again."
+            }
+        }
+    }
+
+    private fun loadChatGptModels() {
+        val app = SkydiveApp.instance
+        if (!app.chatGpt.signedIn) return
+        lifecycleScope.launch {
+            try {
+                chatGptModels = app.chatGpt.models()
+                chatGptStatus = "Signed in."
+                app.settingsRepository.update {
+                    if (it.provider != AiProvider.CHATGPT || it.modelName in chatGptModels) it
+                    else it.copy(modelName = chatGptModels.firstOrNull().orEmpty())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                chatGptStatus = "Couldn't read the model list: ${e.message.orEmpty().take(120)}"
+            }
+        }
+    }
 
     private fun showModelStatus() {
         val model = SkydiveApp.instance.agentEngine.localModel
@@ -211,7 +251,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
             Reminders.scheduleAll(this)
-            Toast.makeText(this, if (hadKey && settings.apiKey.isBlank()) "Restored. The AI address changed, so enter your API key again." else "Backup restored", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, if (hadKey && app.settingsRepository.settings.value.apiKey.isBlank()) "Restored. The AI address changed, so enter your API key again." else "Backup restored", Toast.LENGTH_LONG).show()
         }.onFailure { Toast.makeText(this, "That isn't a Skynomad backup", Toast.LENGTH_LONG).show() }
     }
 
@@ -235,6 +275,7 @@ class MainActivity : ComponentActivity() {
 
         showModelStatus()
         showWhisperStatus()
+        loadChatGptModels()
         setContent {
             SkydiveTheme {
                 val state by app.sessionManager.state.collectAsState()
@@ -354,11 +395,24 @@ class MainActivity : ComponentActivity() {
                             2 -> SettingsScreen(
                                 settings = settings,
                                 onUpdate = { transform -> app.settingsRepository.update(transform) },
-                                onResetMemory = { app.settingsRepository.resetMemory() },
+                                onResetMemory = {
+                                    app.settingsRepository.resetMemory()
+                                    app.library.update { it.copy(lessons = emptyList()) }
+                                },
                                 onBackup = { tryPicker { backupSaver.launch("skynomad-backup.json") } },
                                 onRestore = { tryPicker { backupOpener.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) } },
                                 modelStatus = modelStatus,
                                 onPickModel = { tryPicker { modelOpener.launch(arrayOf("*/*")) } },
+                                details = remember { Secrets(app, "skynomad_details") },
+                                chatGptStatus = chatGptStatus,
+                                chatGptModels = chatGptModels,
+                                onChatGptSignIn = { signInToChatGpt() },
+                                onChatGptSignOut = {
+                                    app.chatGpt.signOut()
+                                    chatGptModels = emptyList()
+                                    chatGptStatus = ""
+                                    app.settingsRepository.update { it.copy(chatGptSignedIn = false) }
+                                },
                                 onRemoveModel = {
                                     lifecycleScope.launch {
                                         app.agentEngine.localModel.remove()

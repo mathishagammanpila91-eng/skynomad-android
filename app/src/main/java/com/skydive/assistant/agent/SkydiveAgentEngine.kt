@@ -24,6 +24,9 @@ import com.skydive.assistant.data.AgentStepPlan
 import com.skydive.assistant.data.AnnotationItem
 import com.skydive.assistant.data.AnnotationShape
 import com.skydive.assistant.data.ConfirmsItself
+import com.skydive.assistant.data.AiProvider
+import com.skydive.assistant.data.Details
+import com.skydive.assistant.data.Secrets
 import com.skydive.assistant.data.ExecutionMode
 import com.skydive.assistant.data.LevelChange
 import com.skydive.assistant.data.Library
@@ -44,6 +47,7 @@ import com.skydive.assistant.voice.VoiceController
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -66,11 +70,13 @@ class SkydiveAgentEngine(
     private val screenCaptureManager: ScreenCaptureManager,
     internal val voiceController: VoiceController,
     internal val library: Library,
-    internal val appRules: AppRules
+    internal val appRules: AppRules,
+    chatGpt: ChatGptAuth
 ) {
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val localRouter = FastLocalRouter(context)
-    internal val visionClient = VisionAgentClient()
+    private val details = Secrets(context, "skynomad_details")
+    internal val visionClient = VisionAgentClient(chatGpt) { Details.hide(it, savedDetails()) }
     internal val localModel = LocalModel(context)
 
     /** The elements behind the numbers on screen, so "tap 7" means the one the user saw. */
@@ -84,6 +90,13 @@ class SkydiveAgentEngine(
     private var safetyGate: CompletableDeferred<Boolean>? = null
     private var questionGate: CompletableDeferred<String>? = null
     private var pausedTaskGoal: String? = null
+
+    /** Requests made while another was running, oldest first. */
+    private val queue = ArrayDeque<String>()
+    /** The app the user agreed to have a form filled in, for the rest of that task. */
+    private var fillApp: String? = null
+    private var openedEarly = ""
+    private var openedEarlyAt = 0L
 
     /** Apps the user's own words brought into this task, and apps they have since said yes to. */
     internal var scope: Set<String> = emptySet()
@@ -110,6 +123,28 @@ class SkydiveAgentEngine(
 
     init {
         SkydiveAccessibilityService.instance?.onUserTakeoverDetected = { handleUserTakeover() }
+    }
+
+    /**
+     * Opens the app named at the start of a sentence before the user has finished it. Only that: nothing
+     * is tapped, typed or sent until the whole request is heard.
+     */
+    fun onPartialSpeech(partial: String) {
+        if (activeJob?.isActive == true || safetyGate != null || questionGate != null || waitingHandOver || teacher.active) return
+        val settings = settingsRepository.settings.value
+        // With voice lock on, half a sentence can't be checked against the user's voice.
+        if (settings.executionMode != ExecutionMode.DO_IT || settings.voiceLock) return
+        val app = CommandParser.earlyOpen(partial) ?: return
+        val now = System.currentTimeMillis()
+        if (app.equals(openedEarly, true) && now - openedEarlyAt < 30_000L) return
+        // The exact name of an installed app only, so a half-heard word opens nothing.
+        if (!localRouter.resolveAppDisplayName(app).equals(app, true)) return
+        // "Don't allow" and "Ask every time" apps wait for the usual checks.
+        if (appRules.rule(packageFor(app)) != AppRule.ALLOW || SkydiveAccessibilityService.instance?.blockedApp() != null) return
+        val intent = localRouter.resolveLaunchIntent(app) ?: return
+        openedEarly = app
+        openedEarlyAt = now
+        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
     /** Ends the current plan with a message for the user. [tryAi] = the AI may still find another way. */
@@ -226,6 +261,19 @@ class SkydiveAgentEngine(
         if (CommandParser.parse(goal) == AgentAction.RepeatLast) {
             goal = library.data.value.lastCommand.ifBlank { return finishTask("There is nothing to repeat yet.") }
         }
+        // A new request waits its turn. "Actually …" still changes the running one, and "stop" ends it.
+        if (busy && continued == null) {
+            queue.addLast(goal)
+            sessionManager.log("agent", "Queued: $goal")
+            voiceController.speak("I'll do that next.")
+            return
+        }
+        // Anything still waiting behind an abandoned task is dropped, not run later by surprise.
+        if (!busy) queue.clear()
+        begin(goal)
+    }
+
+    private fun begin(goal: String) {
         library.update { it.copy(lastCommand = goal) }
         follow.note(goal)
         // A shortcut's steps are used as they are, so one shortcut can't loop into another.
@@ -359,6 +407,7 @@ class SkydiveAgentEngine(
         if (!keepHistory) stepHistory.clear()
         endHandOver()
         if (!sameTask) granted.clear()
+        fillApp = null
         // Only the user's words decide this. A correction or "continue" keeps what was already allowed.
         scope = if (sameTask) scope + scopeFor(goal, "") else scopeFor(goal, frontApp())
         unrecorded = goal.substringBefore('\n')
@@ -376,9 +425,19 @@ class SkydiveAgentEngine(
 
         watchScreen()
 
-        activeJob = mainScope.launch {
+        val job = mainScope.launch(start = CoroutineStart.LAZY) {
             guarded(goal) { if (work != null) work() else runLoop(goal, skipLocal = keepHistory) }
         }
+        activeJob = job
+        // A cancelled task (stopped, replaced or taken over) doesn't start the next one.
+        job.invokeOnCompletion { cause -> if (cause == null) mainScope.launch { startQueued() } }
+        job.start()
+    }
+
+    /** An unfinished task keeps the queue waiting, so "continue" still works. */
+    private fun startQueued() {
+        if (activeJob?.isActive == true || pausedTaskGoal != null) return
+        begin(queue.removeFirstOrNull() ?: return)
     }
 
     private fun watchScreen() {
@@ -390,6 +449,7 @@ class SkydiveAgentEngine(
     /** A "Don't allow" app came up while working or waiting: stop at once. */
     private fun handleBlockedApp(name: String) {
         if (activeJob?.isActive != true) return
+        queue.clear()
         activeJob?.cancel()
         activeJob = null
         safetyGate?.complete(false)
@@ -402,6 +462,7 @@ class SkydiveAgentEngine(
         try {
             block()
         } catch (e: Halt) {
+            queue.clear()
             finishTask(e.message.orEmpty())
         } catch (e: HandOverNeeded) {
             handOver(goal, e.kind)
@@ -477,6 +538,7 @@ class SkydiveAgentEngine(
     }
 
     fun stopCurrentTask(userInitiated: Boolean = false) {
+        queue.clear()
         activeJob?.cancel()
         activeJob = null
         safetyGate?.complete(false)
@@ -602,6 +664,8 @@ class SkydiveAgentEngine(
             return finishIdle(it)
         }
         var actionsDone = 0
+        val task = goal.substringBefore('\n')
+        val lastTime = Lessons.find(library.data.value.lessons, task)
         var onlyOpened: String? = null
         for (step in 1..MAX_STEPS) {
             if (System.currentTimeMillis() - startedAt - waitedForUserMs > MAX_TASK_MS) {
@@ -620,7 +684,10 @@ class SkydiveAgentEngine(
             val needsPicture = step == 1 || look || zoom != null || struggling || idleTurns > 0 || VISUAL_GOAL.containsMatchIn(goal) ||
                 nodes.count { (it.clickable || it.editable) && it.label.isNotBlank() } < 6
             look = false
-            val image = if (visible && needsPicture && settings.useVisionWhenAvailable) screenCaptureManager.captureJpegBase64(
+            // A screenshot would show the user's saved details, so none is sent while they may be on screen.
+            val saved = savedDetails()
+            val private = fillApp != null || nodes.any { Details.hide(it.label, saved) != it.label }
+            val image = if (visible && needsPicture && !private && settings.useVisionWhenAvailable) screenCaptureManager.captureJpegBase64(
                 zoom = zoom,
                 marks = if (zoom != null) emptyList() else nodes.filter { it.clickable || it.editable || it.checkable }.map { it.id to it.bounds }
             ) else null
@@ -642,7 +709,10 @@ class SkydiveAgentEngine(
                 while (true) {
                     try {
                         val elements = if (visible) elementList(nodes, fullList) else "(hidden: this app is not part of the task)"
-                        visionClient.planLines(model, goal, elements, image, follow.earlier(goal) + stepHistory, a11y?.getActivePackageName().orEmpty())
+                        visionClient.planLines(model, goal, elements, image, follow.earlier(goal) + stepHistory, a11y?.getActivePackageName().orEmpty(), listOfNotNull(
+                            lastTime?.let { "A similar task once got past a problem like this (a hint, check the screen): $it" },
+                            saved.keys.takeIf { it.isNotEmpty() }?.let { "Saved details you can fill: ${it.joinToString()}" }
+                        ).joinToString("\n"))
                             .collect { raw ->
                                 if (summary != null || more) return@collect
                                 val line = LineCommands.parse(raw, screen) ?: return@collect
@@ -713,6 +783,7 @@ class SkydiveAgentEngine(
             summary?.let {
                 val opened = onlyOpened
                 if (learnable && actionsDone == 1 && opened != null) library.update { d -> d.copy(quick = d.quick + (phrase to opened)) }
+                learn(task)
                 recent.put(phrase, it)
                 voiceController.speak(it)
                 return finishIdle(it)
@@ -738,9 +809,19 @@ class SkydiveAgentEngine(
             stepHistory.add(if (changed) "-> the screen changed" else "-> the screen did NOT change")
             if (repeats > 0) stepHistory.add("This was already tried on the same screen. Try a different way.")
             // A yes/no question costs far less than another full round of planning.
-            if (changed && isGoalDone(goal)) return finishIdle("Done.")
+            if (changed && isGoalDone(goal)) {
+                learn(task)
+                return finishIdle("Done.")
+            }
         }
         finishTask("I stopped after $MAX_STEPS steps without finishing. Say \"continue\" to keep going.", unfinished = goal)
+    }
+
+    private fun learn(task: String) {
+        // With history off, nothing about a task is kept.
+        if (!settingsRepository.settings.value.keepLocalTranscript) return
+        val steps = Lessons.worked(stepHistory) ?: return
+        library.update { it.copy(lessons = Lessons.add(it.lessons, task, steps)) }
     }
 
     /** True when the task has been dealt with; false hands it on to the online AI. */
@@ -837,11 +918,41 @@ class SkydiveAgentEngine(
         return answer?.trim()?.startsWith("yes", ignoreCase = true) == true
     }
 
+    private fun savedDetails(): Map<String, String> =
+        Details.FIELDS.mapNotNull { f -> details.get(f)?.let { f to it } }.toMap()
+
+    private suspend fun fill(action: AgentAction.Fill, speed: ActionSpeed): Boolean {
+        val value = details.get(action.field) ?: throw StepFailed("You haven't saved your ${action.field} in Skynomad's settings.", tryAi = false)
+        val a11y = SkydiveAccessibilityService.instance ?: throw StepFailed("Screen control is off.", tryAi = false)
+        val app = frontApp()
+        if (app != fillApp) {
+            if (!confirm("Fill in this form?", "Your saved details will be typed into ${appRules.label(app)}.", "Fill in my details here")) return false
+            beforeTouch()
+            // The user may have moved while deciding.
+            if (frontApp() != app) throw StepFailed("The screen changed, so I didn't fill anything.")
+            fillApp = app
+        }
+        // The box must still be there: details are never typed into whatever else has the focus.
+        if (a11y.snapshotScreenNodes().none { it.editable && it.bounds.contains(action.x.toInt(), action.y.toInt()) }) {
+            throw StepFailed("There is no text box there any more.")
+        }
+        acting("Filling your ${action.field}")
+        moveCursorAwait(action.x, action.y, speed.moveDurationMs, "Fill")
+        overlayController.pulseClick(action.x, action.y)
+        if (!a11y.typeTextIntoFocused(value, action.x, action.y)) throw StepFailed("I couldn't fill in your ${action.field}.")
+        stepHistory.add("Filled ${action.field}")
+        sessionManager.log("action", "Filled your ${action.field}")
+        sessionManager.incrementStep()
+        delay(speed.postActionDelayMs)
+        return true
+    }
+
     /** Short by default: only what can be pressed. The full list is sent when the model asks. */
     private fun elementList(nodes: List<ScreenNode>, full: Boolean): String {
         val shown = if (full) nodes else nodes.filter { it.clickable || it.editable || it.checkable }.take(30)
+        val saved = savedDetails()
         return shown.joinToString("\n") {
-            "${it.id} ${it.shortType()} \"${it.label.ifBlank { it.viewId }.replace('\n', ' ').take(if (full) 90 else 40)}\""
+            "${it.id} ${it.shortType()} \"${Details.hide(it.label, saved).ifBlank { it.viewId }.replace('\n', ' ').take(if (full) 90 else 40)}\""
         }
     }
 
@@ -859,6 +970,8 @@ class SkydiveAgentEngine(
     }
 
     private fun aiError(msg: String) = when {
+        (msg.startsWith("HTTP 401") || msg.startsWith("HTTP 403")) && settingsRepository.settings.value.provider == AiProvider.CHATGPT ->
+            "ChatGPT didn't accept the sign-in. Sign in again in Skynomad's settings."
         msg.startsWith("HTTP 401") || msg.startsWith("HTTP 403") -> "The AI service rejected the API key. Check it in Skynomad's settings."
         msg.startsWith("HTTP 429") -> "The AI service says the limit is reached. Try again later."
         msg.startsWith("HTTP") -> "The AI service returned an error: ${msg.take(120)}"
@@ -1202,6 +1315,8 @@ class SkydiveAgentEngine(
             is AgentAction.Done -> {
                 stepHistory.add("Done: ${action.summary}")
             }
+
+            is AgentAction.Fill -> return fill(action, speed)
 
             else -> return runSkill(action, speed)
         }

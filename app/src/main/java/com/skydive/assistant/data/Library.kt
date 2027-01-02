@@ -14,6 +14,7 @@ data class HistoryItem(val at: Long, val command: String, val result: String, va
 data class TaughtStep(val app: String, val label: String)
 data class Note(val at: Long, val text: String)
 data class Reminder(val id: Int, val at: Long, val text: String)
+data class Lesson(val goal: String, val steps: String)
 
 data class LibraryData(
     val notes: List<Note> = emptyList(),
@@ -26,6 +27,7 @@ data class LibraryData(
     val nicknames: Map<String, String> = emptyMap(), // "boss" -> contact name
     val history: List<HistoryItem> = emptyList(),
     val lastCommand: String = "",
+    val lessons: List<Lesson> = emptyList(), // what worked after a failure, newest first
     val lastOffice: Map<String, String> = emptyMap() // file extension -> the file Skynomad last made or edited
 )
 
@@ -73,6 +75,7 @@ class Library(context: Context) {
             if (everything) {
                 put("history", JSONArray(d.history.map { JSONObject().put("at", it.at).put("command", it.command).put("result", it.result).put("seconds", it.seconds) }))
                 put("lastCommand", d.lastCommand)
+                put("lessons", JSONArray(d.lessons.map { JSONObject().put("goal", it.goal).put("steps", it.steps) }))
                 put("lastOffice", JSONObject(d.lastOffice))
             }
         }
@@ -95,6 +98,7 @@ class Library(context: Context) {
                 }.orEmpty(),
                 history = list("history").map { HistoryItem(it.getLong("at"), it.getString("command"), it.getString("result"), it.optInt("seconds")) },
                 lastCommand = o.optString("lastCommand"),
+                lessons = list("lessons").map { Lesson(it.getString("goal"), it.getString("steps")) },
                 lastOffice = map("lastOffice")
             )
         }

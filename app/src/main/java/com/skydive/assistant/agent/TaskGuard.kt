@@ -81,7 +81,7 @@ internal fun SkydiveAgentEngine.packageFor(query: String): String =
 
 internal fun AgentAction.touchesScreen() = this is AgentAction.Tap || this is AgentAction.LongPress || this is AgentAction.Swipe ||
     this is AgentAction.TypeText || this is AgentAction.TapLabel || this is AgentAction.GoTo || this is AgentAction.Toggle ||
-    this is AgentAction.SearchInApp
+    this is AgentAction.SearchInApp || this is AgentAction.Fill
 
 /** Right before anything on screen is pressed or typed into. */
 internal suspend fun SkydiveAgentEngine.beforeTouch() {

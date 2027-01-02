@@ -1,6 +1,7 @@
 package com.skydive.assistant.agent
 
 import com.skydive.assistant.data.AgentAction
+import com.skydive.assistant.data.Details
 import com.skydive.assistant.data.LevelChange
 import com.skydive.assistant.data.LevelTarget
 
@@ -61,6 +62,11 @@ object LineCommands {
                 if (screen.nearButton(px, py)) act(AgentAction.Tap(px, py)) else Line.Reject("There is no button near ${nums[0]} ${nums[1]}.")
             }
             "type", "enter" -> rest.trim('"').takeIf { it.isNotEmpty() }?.let { act(AgentAction.TypeText(it, submit = verb == "enter")) }
+            "fill" -> {
+                val field = rest.substringAfter(' ', "").trim().lowercase()
+                if (field !in Details.FIELDS) null
+                else element()?.let { act(AgentAction.Fill(it.first, it.second, field)) } ?: missing()
+            }
             "scroll" -> {
                 val cx = w / 2f
                 val cy = h / 2f
@@ -74,7 +80,7 @@ object LineCommands {
                 swipe?.let(::act)
             }
             "swipe" -> if (nums.size < 4) null else act(AgentAction.Swipe(x(nums[0]), y(nums[1]), x(nums[2]), y(nums[3]), "swipe"))
-            "back", "home", "recents", "notifications", "quick_settings" -> if (rest.isEmpty()) act(AgentAction.GlobalNav(verb)) else null
+            "back", "home", "recents", "notifications", "quick_settings", "split_screen" -> if (rest.isEmpty()) act(AgentAction.GlobalNav(verb)) else null
             "open" -> rest.takeIf { it.isNotEmpty() }?.let { act(AgentAction.OpenApp(it)) }
             "goto" -> rest.takeIf { it.isNotEmpty() }?.let { act(AgentAction.GoTo(it)) }
             "toggle" -> rx("^(.+?)\\s+(on|off)$").find(rest)?.let { act(AgentAction.Toggle(it.groupValues[1], it.groupValues[2].equals("on", true))) }
@@ -133,6 +139,8 @@ enter TEXT       type, then press search or send
 scroll down|up|left|right
 swipe X1 Y1 X2 Y2
 back | home | recents | notifications | quick_settings
+split_screen       put two apps side by side, or go back to one (then "open APP" picks the second)
+fill N DETAIL      type one of the user's saved details into field N: name, email, phone, address, postcode. You never see the value
 open APP
 goto ITEM        find a named item, scrolling if needed, and open it
 toggle SWITCH on|off

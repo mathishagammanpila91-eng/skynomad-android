@@ -48,7 +48,10 @@ enum class AiProvider(val label: String, val defaultBaseUrl: String, val default
     OPENAI("OpenAI", "https://api.openai.com/v1", "gpt-4.1-mini"),
     GEMINI("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
     ANTHROPIC_COMPAT("OpenRouter / Custom", "https://openrouter.ai/api/v1", "openai/gpt-4.1-mini"),
-    LOCAL_OLLAMA("Local Ollama", "http://10.0.2.2:11434/v1", "llama3.2-vision")
+    LOCAL_OLLAMA("Local Ollama", "http://10.0.2.2:11434/v1", "llama3.2-vision"),
+    CLAUDE("Claude", "https://api.anthropic.com/v1", "claude-opus-5-6"),
+    // No default model: the signed-in plan says which ones it has.
+    CHATGPT("ChatGPT plan", "https://api.openai.com/v1", "")
 }
 
 enum class AgentStatus(val label: String) {
@@ -177,13 +180,14 @@ data class SkydiveSettings(
     val announce: Boolean = false,
     /** Voice commands are only taken from the voice recorded on this phone. */
     val voiceLock: Boolean = false, // send speech to Fish Audio's free model through OpenRouter
-    val effort: String = "" // how hard the model thinks; set per request, never saved
+    val effort: String = "", // how hard the model thinks; set per request, never saved
+    val chatGptSignedIn: Boolean = false // read from the sign-in store, never saved here
 ) {
     val onOpenRouter: Boolean get() = "openrouter.ai" in baseUrl
 
     /** A key is set, or the model runs locally and needs none. */
     val aiReady: Boolean
-        get() = apiKey.isNotBlank() || listOf("127.0.0.1", "10.0.2.2", "localhost").any { it in baseUrl }
+        get() = if (provider == AiProvider.CHATGPT) chatGptSignedIn && modelName.isNotBlank() else apiKey.isNotBlank() || listOf("127.0.0.1", "10.0.2.2", "localhost").any { it in baseUrl }
 }
 
 enum class LevelTarget(val label: String) {
@@ -229,6 +233,9 @@ sealed class OfficeEdit {
 
 sealed class AgentAction {
     data class SetLevel(val target: LevelTarget, val change: LevelChange) : AgentAction()
+
+    /** Types a saved detail, named by [field], into the box at this point. */
+    data class Fill(val x: Float, val y: Float, val field: String) : AgentAction()
 
     // WhatsApp. An empty contact or text means "ask the user for it".
     data class SendMessage(val contact: String, val text: String) : AgentAction(), ConfirmsItself, DrivesScreen

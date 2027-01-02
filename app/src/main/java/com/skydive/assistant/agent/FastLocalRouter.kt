@@ -267,6 +267,14 @@ class FastLocalRouter(private val context: Context) {
                     finished = true
                 )
             }
+            p.matches(Regex("(?:(?:open|start|toggle|turn on|enter|exit|close) )?split[ -]screen(?: mode)?")) -> {
+                return AgentStepPlan(
+                    thought = "Split screen",
+                    reply = "Split screen.",
+                    actions = listOf(AgentAction.GlobalNav("split_screen"), AgentAction.Done("Toggled split screen")),
+                    finished = true
+                )
+            }
             p.contains("recents") || p.contains("app switcher") || p.contains("recent apps") || p.contains("previous app") -> {
                 return AgentStepPlan(
                     thought = "Opening recent apps",

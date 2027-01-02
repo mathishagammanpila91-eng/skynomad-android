@@ -48,6 +48,7 @@ class OverlayController(
     private var activeWindowType: Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
     private var attached = false
 
+    private var glowView: EdgeGlowView? = null
     private var annotationView: AnnotationOverlayView? = null
     private var cursorView: SkydiveCursorView? = null
     private var hudView: FloatingHudView? = null
@@ -134,6 +135,7 @@ class OverlayController(
                 }
             }
 
+            val glow = EdgeGlowView(context)
             val annView = AnnotationOverlayView(context)
             val curView = SkydiveCursorView(context)
             val (w, h) = getDisplaySize()
@@ -170,10 +172,12 @@ class OverlayController(
             )
 
             runCatching {
+                preferredWm.addView(glow, fullParams)
                 preferredWm.addView(annView, fullParams)
                 preferredWm.addView(curView, fullParams)
                 preferredWm.addView(hud, hudLp)
 
+                glowView = glow
                 annotationView = annView
                 cursorView = curView
                 hudView = hud
@@ -198,10 +202,12 @@ class OverlayController(
         if (wm != null) {
             noteChipViews.values.forEach { view -> runCatching { wm.removeViewImmediate(view) } }
             noteChipViews.clear()
+            glowView?.let { runCatching { wm.removeViewImmediate(it) } }
             annotationView?.let { runCatching { wm.removeViewImmediate(it) } }
             cursorView?.let { runCatching { wm.removeViewImmediate(it) } }
             hudView?.let { runCatching { wm.removeViewImmediate(it) } }
         }
+        glowView = null
         annotationView = null
         cursorView = null
         hudView = null
@@ -218,6 +224,9 @@ class OverlayController(
                     hudView?.render(st, cfg)
                     cursorView?.setStyle(cfg.cursorColor, cfg.cursorScale, cfg.alwaysShowCursor || st.status != AgentStatus.IDLE)
                     cursorView?.setStatus(st.status)
+                    val working = st.status == AgentStatus.LISTENING || st.status == AgentStatus.THINKING ||
+                        st.status == AgentStatus.ACTING || st.status == AgentStatus.GUIDING
+                    glowView?.glow(if (working) cfg.cursorColor else 0)
                 }
         }
         annotationJob?.cancel()

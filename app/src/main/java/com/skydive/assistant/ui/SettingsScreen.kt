@@ -52,6 +52,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.skydive.assistant.data.ActionSpeed
 import com.skydive.assistant.data.AiProvider
+import com.skydive.assistant.data.Details
+import com.skydive.assistant.data.Secrets
+import androidx.compose.runtime.remember
 import com.skydive.assistant.data.ExecutionMode
 import com.skydive.assistant.data.SkydiveSettings
 import com.skydive.assistant.service.SkydiveAccessibilityService
@@ -79,7 +82,12 @@ fun SettingsScreen(
     onTeachVoice: () -> Unit,
     teachStatus: String,
     onTeachWords: (String) -> Unit,
-    onForgetWords: () -> Unit
+    onForgetWords: () -> Unit,
+    chatGptStatus: String,
+    chatGptModels: List<String>,
+    onChatGptSignIn: () -> Unit,
+    onChatGptSignOut: () -> Unit,
+    details: Secrets
 ) {
     // Skynomad never presses its own settings, so it can't change its own safety choices.
     DisposableEffect(Unit) {
@@ -420,10 +428,46 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(AiProvider.CLAUDE, AiProvider.CHATGPT).forEach { p ->
+                            FilterChip(
+                                selected = settings.provider == p,
+                                onClick = {
+                                    if (settings.provider != p) onUpdate {
+                                        it.copy(provider = p, baseUrl = p.defaultBaseUrl, modelName = p.defaultModel)
+                                    }
+                                },
+                                label = { Text(p.label, fontSize = 11.5.sp) }
+                            )
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
+                val chatGpt = settings.provider == AiProvider.CHATGPT
+                if (chatGpt) {
+                    Text(
+                        "Uses your ChatGPT plan instead of an API key. Sign-in opens in your browser.",
+                        color = SkydiveMuted,
+                        fontSize = 12.sp
+                    )
+                    OutlinedButton(
+                        onClick = if (settings.chatGptSignedIn) onChatGptSignOut else onChatGptSignIn,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, SkydiveBorder)
+                    ) {
+                        Text(if (settings.chatGptSignedIn) "Sign out of ChatGPT" else "Sign in with ChatGPT", color = SkydiveText)
+                    }
+                    if (chatGptStatus.isNotEmpty()) Text(chatGptStatus, color = SkydiveMuted, fontSize = 12.sp)
+                    chatGptModels.forEach { model ->
+                        FilterChip(
+                            selected = settings.modelName == model,
+                            onClick = { onUpdate { it.copy(modelName = model) } },
+                            label = { Text(model, fontSize = 11.5.sp) }
+                        )
+                    }
+                }
+                if (!chatGpt) OutlinedTextField(
                     value = settings.baseUrl,
                     onValueChange = { v -> onUpdate { it.copy(baseUrl = v) } },
                     label = { Text("API Base URL") },
@@ -472,8 +516,22 @@ fun SettingsScreen(
                         )
                     }
                 }
+                if (settings.provider == AiProvider.CLAUDE) {
+                    listOf("claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5").forEach { model ->
+                        FilterChip(
+                            selected = settings.modelName == model,
+                            onClick = { onUpdate { it.copy(modelName = model) } },
+                            label = { Text(model, fontSize = 11.5.sp) }
+                        )
+                    }
+                    Text(
+                        "If Claude's safety check declines a request, another Claude model may answer it instead.",
+                        color = SkydiveMuted,
+                        fontSize = 12.sp
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
+                if (!chatGpt) OutlinedTextField(
                     value = settings.apiKey,
                     onValueChange = { v -> onUpdate { it.copy(apiKey = v) } },
                     label = { Text("API Key (stored locally on device)") },
@@ -482,6 +540,23 @@ fun SettingsScreen(
                     colors = fieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+        }
+
+        item {
+            SettingsCard("My details for forms", "Saved encrypted on this phone. The AI asks for them by name and never receives the values.") {
+                Details.FIELDS.forEach { field ->
+                    var value by remember { mutableStateOf(details.get(field).orEmpty()) }
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = { value = it; details.put(field, it) },
+                        label = { Text(field.replaceFirstChar(Char::uppercase)) },
+                        singleLine = true,
+                        colors = fieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Text("Don't put passwords or card numbers here.", color = SkydiveMuted, fontSize = 11.5.sp)
             }
         }
 

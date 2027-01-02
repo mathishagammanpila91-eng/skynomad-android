@@ -6,11 +6,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-class SettingsRepository(context: Context) {
+class SettingsRepository(context: Context, private val chatGptSignedIn: () -> Boolean) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("skydive_settings_v1", Context.MODE_PRIVATE)
 
     private val keys = ApiKeyStore(prefs)
+    /** Claude's key is kept apart, so adding it never replaces the key already saved. */
+    private val claudeKeys = ApiKeyStore(prefs, plain = "claude_key", encrypted = "claude_key_encrypted")
+    private fun keysFor(p: AiProvider) = if (p == AiProvider.CLAUDE) claudeKeys else keys
     private val groqKeys = ApiKeyStore(prefs, plain = "groq_key", encrypted = "groq_key_encrypted")
     private val azureKeys = ApiKeyStore(prefs, plain = "azure_key", encrypted = "azure_key_encrypted")
     private val googleKeys = ApiKeyStore(prefs, plain = "google_key", encrypted = "google_key_encrypted")
@@ -40,7 +43,8 @@ class SettingsRepository(context: Context) {
             cursorScale = prefs.getFloat("cursor_scale", 1.0f).coerceIn(0.7f, 1.6f),
             alwaysShowCursor = prefs.getBoolean("always_show_cursor", true),
             provider = provider,
-            apiKey = keys.read(),
+            apiKey = keysFor(provider).read(),
+            chatGptSignedIn = chatGptSignedIn(),
             groqKey = groqKeys.read(),
             azureKey = azureKeys.read(),
             azureRegion = prefs.getString("azure_region", "").orEmpty(),
@@ -74,8 +78,15 @@ class SettingsRepository(context: Context) {
 
     fun update(transform: (SkydiveSettings) -> SkydiveSettings) {
         val before = _settings.value
-        val next = transform(before)
+        val asked = transform(before)
+        val next = switched(before, asked, { keysFor(it).read() }) { p ->
+            prefs.getString("url_${p.name}", null)?.let { url -> url to prefs.getString("model_${p.name}", p.defaultModel).orEmpty() }
+        }
         _settings.value = next
+        if (next.provider != before.provider) {
+            prefs.edit().putString("url_${before.provider.name}", before.baseUrl)
+                .putString("model_${before.provider.name}", before.modelName).apply()
+        }
         prefs.edit()
             .putString("action_speed", next.actionSpeed.name)
             .putString("execution_mode", next.executionMode.name)
@@ -116,10 +127,37 @@ class SettingsRepository(context: Context) {
             .putBoolean("piper_speak", next.piperSpeak)
             .putBoolean("noise_cancel", next.noiseCancel)
             .apply()
-        if (next.apiKey != before.apiKey) keys.write(next.apiKey)
+        // Changing between Claude and another service only reads keys, so neither can be lost.
+        if (!changesKey(before.provider, next.provider) && next.apiKey != before.apiKey) keysFor(next.provider).write(next.apiKey)
         if (next.groqKey != before.groqKey) groqKeys.write(next.groqKey)
         if (next.azureKey != before.azureKey) azureKeys.write(next.azureKey)
         if (next.googleKey != before.googleKey) googleKeys.write(next.googleKey)
+    }
+
+    companion object {
+        private fun changesKey(a: AiProvider, b: AiProvider) = (a == AiProvider.CLAUDE) != (b == AiProvider.CLAUDE)
+
+        /**
+         * What a change of service to or from Claude or ChatGPT brings with it: the address and model last
+         * used there, and the right key. Changes between the other services behave as they always have.
+         */
+        fun switched(
+            before: SkydiveSettings, asked: SkydiveSettings,
+            key: (AiProvider) -> String, used: (AiProvider) -> Pair<String, String>?
+        ): SkydiveSettings {
+            fun added(p: AiProvider) = p == AiProvider.CLAUDE || p == AiProvider.CHATGPT
+            if (asked.provider == before.provider || !(added(before.provider) || added(asked.provider))) return asked
+            var next = asked
+            // A service button picks the defaults; a restored backup brings its own values, which stay.
+            if (asked.baseUrl == asked.provider.defaultBaseUrl && asked.modelName == asked.provider.defaultModel) {
+                used(asked.provider)?.let { (url, model) -> next = next.copy(baseUrl = url, modelName = model) }
+            }
+            if (changesKey(before.provider, next.provider)) {
+                // A saved key is only given to the service's own address.
+                next = next.copy(apiKey = if (asked.baseUrl == asked.provider.defaultBaseUrl) key(next.provider) else "")
+            }
+            return next
+        }
     }
 
     fun resetMemory() {

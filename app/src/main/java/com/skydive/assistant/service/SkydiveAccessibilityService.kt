@@ -383,6 +383,7 @@ class SkydiveAccessibilityService : AccessibilityService() {
             "recents", "apps", "overview" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
             "notifications", "shade" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
             "quick_settings" -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+            "split_screen" -> performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
             "screenshot" -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
             else -> false
         }

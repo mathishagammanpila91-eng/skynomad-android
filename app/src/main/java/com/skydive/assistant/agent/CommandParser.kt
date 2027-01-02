@@ -384,6 +384,11 @@ object CommandParser {
     /** Commands that are never the start of a longer one. */
     private val short = rx("""(?:(?:tap|press)\s+\d+|scroll (?:up|down)|go (?:back|home)|again|a little more|show numbers)""")
 
+    private val openedThenMore = rx("""^(?:please\s+|can\s+you\s+)?$OPEN(.{2,30}?)(?:\s+app)?\s*,?\s+(?:and|then)\b""")
+
+    /** The app in "open YouTube and …" while the rest is still being said: safe to open right away. */
+    fun earlyOpen(partial: String): String? = openedThenMore.find(partial.trim())?.groupValues?.get(1)?.trim()
+
     fun joinSpeech(before: String, next: String) = "${before.trim()} ${next.trim()}".trim()
 
     /** How long to wait for more speech: longest when the sentence clearly isn't finished. */
